@@ -384,7 +384,9 @@ class DataLoadingMethods(BaseOperations):
 
     def _fill_dataset_table(self, table, datasets):
         from src.utils.report_links import CLOUD_TYPE_LABELS, cloud_object_rows
-        rows = cloud_object_rows(datasets)
+        type_filter = getattr(self.main_window, 'cloud_type_filter', 'report')
+        all_rows = cloud_object_rows(datasets)
+        rows = cloud_object_rows(datasets, type_filter=type_filter)
         table.setRowCount(len(rows))
         for row, cloud_row in enumerate(rows):
             ds = cloud_row['dataset']
@@ -488,10 +490,12 @@ class DataLoadingMethods(BaseOperations):
         total = len(getattr(self.main_window, 'datasets', []) or [])
         count_label = getattr(self.main_window, 'dataset_count_label', None)
         if count_label is not None:
-            count_label.setText(f"Показано {len(datasets)} из {total}")
+            total_rows = len(cloud_object_rows(
+                getattr(self.main_window, 'datasets', []) or []))
+            count_label.setText(f"Показано {len(rows)} из {total_rows}")
         stack = getattr(self.main_window, 'dataset_stack', None)
         if stack is not None:
-            if datasets:
+            if rows:
                 stack.setCurrentIndex(1)
             else:
                 empty = self.main_window.dataset_empty

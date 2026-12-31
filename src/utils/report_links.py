@@ -60,8 +60,15 @@ def cloud_dataset_link(workspace_id: str, dataset_id: str,
 CLOUD_TYPE_LABELS = {'report': 'Отчёт', 'dataset': 'Датасет'}
 
 
-def cloud_object_rows(datasets: Optional[Iterable[Dict[str, Any]]]) -> List[Dict[str, Any]]:
-    """Строки облачной таблицы: все связанные отчёты и сам датасет."""
+def cloud_object_rows(datasets: Optional[Iterable[Dict[str, Any]]],
+                       type_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Строки облачной таблицы: все связанные отчёты и сам датасет.
+
+    type_filter: 'report' — только отчёты, 'dataset' — только датасеты,
+    None или другое значение — все строки.
+    """
+    if type_filter not in ('report', 'dataset'):
+        type_filter = None
     rows: List[Dict[str, Any]] = []
     for ds in datasets or []:
         if not isinstance(ds, dict):
@@ -69,25 +76,28 @@ def cloud_object_rows(datasets: Optional[Iterable[Dict[str, Any]]]) -> List[Dict
         workspace_id = str(ds.get('workspaceId') or ds.get('workspace_id') or '')
         dataset_id = str(ds.get('id') or ds.get('datasetId') or '')
         reports = find_dataset_reports(ds.get('cloud_reports'), dataset_id)
-        for report in reports:
-            report_ws = str(report.get('workspaceId') or workspace_id)
-            url = str(report.get('webUrl') or '').strip()
-            if not url:
-                url = cloud_report_url(report_ws, str(report.get('id') or '')) or ''
+        if type_filter in (None, 'report'):
+            for report in reports:
+                report_ws = str(report.get('workspaceId') or workspace_id)
+                url = str(report.get('webUrl') or '').strip()
+                if not url:
+                    url = cloud_report_url(
+                        report_ws, str(report.get('id') or '') ) or ''
+                rows.append({
+                    'dataset': ds,
+                    'report': report,
+                    'type': 'report',
+                    'name': str(report.get('name') or 'Без имени'),
+                    'url': url,
+                })
+        if type_filter in (None, 'dataset'):
             rows.append({
                 'dataset': ds,
-                'report': report,
-                'type': 'report',
-                'name': str(report.get('name') or 'Без имени'),
-                'url': url,
+                'report': None,
+                'type': 'dataset',
+                'name': str(ds.get('name') or 'Без имени'),
+                'url': cloud_dataset_url(workspace_id, dataset_id) or '',
             })
-        rows.append({
-            'dataset': ds,
-            'report': None,
-            'type': 'dataset',
-            'name': str(ds.get('name') or 'Без имени'),
-            'url': cloud_dataset_url(workspace_id, dataset_id) or '',
-        })
     return rows
 
 

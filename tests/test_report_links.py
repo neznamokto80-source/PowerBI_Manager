@@ -97,6 +97,13 @@ class ReportLinksTest(unittest.TestCase):
             'https://app.powerbi.com/groups/ws-1/datasets/ds-3',
         )
         self.assertEqual(cloud_object_rows([]), [])
+        report_rows = cloud_object_rows(datasets, type_filter='report')
+        self.assertEqual([r['type'] for r in report_rows], ['report', 'report'])
+        dataset_rows = cloud_object_rows(datasets, type_filter='dataset')
+        self.assertEqual(
+            [r['name'] for r in dataset_rows],
+            ['new_HR(not_use)', 'No Report'],
+        )
 
     def test_integration_gets_report_links(self):
         reports = self.reports

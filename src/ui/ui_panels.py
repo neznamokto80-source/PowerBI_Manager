@@ -38,6 +38,7 @@ from .table_export import install_table_export
 from .widgets.workspace_tree import WorkspaceTree
 from .widgets.link_cursor import install_link_cursor
 from .widgets.filter_combo import NameFilterCombo
+from .widgets.type_filter_header import TypeFilterHeader
 
 
 class UIPanels:
@@ -423,7 +424,13 @@ class UIPanels:
         self.main.dataset_table.viewport().setMouseTracking(True)
         self.main.dataset_table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         # Настройка ширины колонок: колонка отметки — узкая, первая
-        ds_header = self.main.dataset_table.horizontalHeader()
+        ds_header = TypeFilterHeader(
+            self.main.dataset_table,
+            filter_column=8,
+            current=getattr(self.main, 'cloud_type_filter', 'report'),
+            on_change=getattr(self.main, 'on_cloud_type_filter_changed', None),
+        )
+        self.main.dataset_table.setHorizontalHeader(ds_header)
         ds_header.setSectionResizeMode(0, QHeaderView.Fixed)
         self.main.dataset_table.setColumnWidth(0, 32)
         # Название растягивается и занимает свободное место таблицы

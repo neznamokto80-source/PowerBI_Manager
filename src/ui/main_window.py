@@ -67,6 +67,7 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
         self.integration = None
         self.data_provider = None
         self.current_workspace = None
+        self.cloud_type_filter = 'report'  # фильтр «Тип» в облачной таблице
         self.current_dataset = None
         self.current_pbirs_report = None
         self.workspaces = []
@@ -700,6 +701,16 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
         initial = path if isinstance(path, str) else None
         dialog = PbitDocumentationDialog(self, initial_path=initial)
         dialog.exec()
+
+    def on_cloud_type_filter_changed(self, kind):
+        """Применяет фильтр «Отчёты/Датасеты» в облачной таблице."""
+        self.cloud_type_filter = kind if kind in ('report', 'dataset') else 'report'
+        self.log_message(
+            "Фильтр по типу: "
+            + ("Отчёты" if self.cloud_type_filter == 'report' else "Датасеты")
+        )
+        if getattr(self, 'current_mode', None) != 'server':
+            self.apply_filters()
 
     def get_name_filter(self):
         """Текст единого фильтра по названию (облако и сервер)."""
