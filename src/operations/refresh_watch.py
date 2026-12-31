@@ -74,6 +74,8 @@ class RefreshWatchMixin:
         count = len(self._refresh_watch_items)
         if hasattr(self, 'status_bar'):
             self.status_bar.showMessage(f"Наблюдение за обновлением: {count}")
+        if hasattr(self, '_refresh_activity'):
+            self._refresh_activity()
 
     def _start_watch_auto_refresh(self):
         """Включает автообновление на 30 сек, если оно не идёт и включено в настройках."""
@@ -116,6 +118,8 @@ class RefreshWatchMixin:
         self._refresh_watch_completed = []
         self._refresh_watch_started_at = None
         self._refresh_watch_auto_started = False
+        if hasattr(self, '_refresh_activity'):
+            self._refresh_activity()
 
     def _finish_refresh_watch(self):
         """Показывает результат, пишет историю и отключает автообновление наблюдения."""
@@ -166,19 +170,30 @@ class RefreshWatchMixin:
                 self, "Обновление завершено", "Результаты обновления:\n" + "\n".join(lines)
             )
 
+    def show_local_history(self):
+        """Открывает окно локальной истории с фильтрами и экспортом."""
+        if self._refresh_history is None:
+            return
+        from src.ui.local_history_dialog import LocalHistoryDialog
+        dialog = LocalHistoryDialog(self, self._refresh_history)
+        dialog.exec()
+
     def export_refresh_history(self):
-        """Экспортирует локальную историю результатов обновлений в CSV."""
+        """Экспортирует локальную историю результатов обновлений в CSV или Excel."""
         from PyQt5.QtWidgets import QFileDialog
         if self._refresh_history is None:
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Экспорт истории обновлений", "refresh_history.csv",
-            "CSV (*.csv);;Все файлы (*)"
+            self, "Экспорт истории обновлений", "refresh_history.xlsx",
+            "Excel (*.xlsx);;CSV (*.csv);;Все файлы (*)"
         )
         if not path:
             return
         try:
-            count = self._refresh_history.export_csv(path)
+            if path.lower().endswith('.xlsx'):
+                count = self._refresh_history.export_xlsx(path)
+            else:
+                count = self._refresh_history.export_csv(path)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Экспорт истории",
                                 f"Не удалось сохранить файл:\n{exc}")

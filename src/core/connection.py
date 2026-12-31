@@ -12,6 +12,7 @@ from src.core.dependencies import DependencyManager
 from src.core.powerbi_client import PowerBIClient
 from src.core.refresh_manager import RefreshManager
 from src.integration.ui_integration import UIIntegration, UIDataProvider
+from src.utils.http_retry import check_host_available
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,16 @@ class ConnectionMethods:
                 )
             
             self.main_window.log_message("Попытка подключения к Power BI...")
+            self.main_window.status_bar.showMessage("Проверка доступности сервера...")
+            ok, message = check_host_available(PowerBIClient.POWER_BI_API_BASE)
+            if not ok:
+                self.main_window.log_message(f"✗ {message}")
+                self.main_window.status_bar.showMessage("Сервер недоступен", 5000)
+                QMessageBox.warning(
+                    self.main_window, "Ошибка подключения",
+                    "Не удалось подключиться к Power BI.\n" + message
+                )
+                return
             self.main_window.status_bar.showMessage("Аутентификация...")
             
             # Аутентификация

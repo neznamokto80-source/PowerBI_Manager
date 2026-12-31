@@ -256,3 +256,40 @@ class ToastNotification(QLabel):
         x = max(margin, parent.width() - self.width() - margin)
         y = max(margin, parent.height() - self.height() - margin - 28)
         self.move(x, y)
+
+
+class UpdateBanner(QFrame):
+    """Полоса в окне: доступна новая версия со ссылкой на скачивание."""
+
+    def __init__(self, parent=None, tag: str = '', url: str = ''):
+        super(UpdateBanner, self).__init__(parent)
+        self.setObjectName('update_banner')
+        self._url = url
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 6, 8, 6)
+        layout.setSpacing(10)
+
+        self.label = QLabel(f"Доступна новая версия PowerBIManager: {tag}")
+        layout.addWidget(self.label)
+        layout.addStretch()
+
+        self.download_btn = QPushButton("Скачать")
+        self.download_btn.setObjectName('primary')
+        self.download_btn.setCursor(Qt.PointingHandCursor)
+        self.download_btn.setToolTip(f"Открыть страницу загрузки: {url}")
+        self.download_btn.clicked.connect(self._open_url)
+        layout.addWidget(self.download_btn)
+
+        close_btn = QPushButton("×")
+        close_btn.setObjectName('secondary')
+        close_btn.setFixedWidth(32)
+        close_btn.setToolTip("Скрыть уведомление")
+        close_btn.clicked.connect(self.close)
+        layout.addWidget(close_btn)
+
+    def _open_url(self):
+        if not self._url:
+            return
+        from PyQt5.QtCore import QUrl
+        from PyQt5.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(self._url))

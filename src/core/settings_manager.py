@@ -3,7 +3,7 @@
 """
 Хранилище настроек приложения.
 Настройки хранятся в JSON-файле в профиле пользователя
-(%APPDATA%/PowerBIDatasetManager/settings.json на Windows).
+(%APPDATA%/PowerBIManager/settings.json на Windows).
 """
 
 import copy
@@ -12,6 +12,7 @@ import logging
 import os
 import tempfile
 
+from src.utils.app_paths import app_data_dir
 from src.utils.secrets import protect, unprotect
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,8 @@ DEFAULT_SETTINGS = {
     "raw_logs_path": "debug",
     "pbi_tools_path": "",
     "monitor_interval_sec": 30,
+    "update_check_enabled": True,
+    "last_update_check": "",
     "refresh_result_popup_enabled": True,
     "auto_refresh_on_refresh_enabled": True,
     "telegram": {
@@ -105,12 +108,7 @@ class SettingsManager:
 
     @staticmethod
     def get_settings_dir():
-        appdata = os.environ.get('APPDATA')
-        if appdata:
-            base = appdata
-        else:
-            base = os.path.join(os.path.expanduser('~'), '.config')
-        return os.path.join(base, 'PowerBIDatasetManager')
+        return app_data_dir()
 
     @staticmethod
     def get_settings_path():

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Сборка standalone .exe приложения Power BI Dataset Monitor & Manager.
+Сборка standalone .exe приложения PowerBIManager.
 
 Использует PyInstaller:
   - предварительно очищает все артефакты предыдущей сборки (build/, dist/,
@@ -21,7 +21,7 @@ import subprocess
 import sys
 
 APP_NAME = "main"
-OUTPUT_NAME = "PBI_DATA_MANAGER"
+OUTPUT_NAME = "PowerBIManager"
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 

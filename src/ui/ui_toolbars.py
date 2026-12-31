@@ -126,6 +126,22 @@ class UIToolbars:
         )
         layout.addWidget(self.main.workflow_label)
 
+        # Ход фоновой задачи и наблюдения за обновлением (скрыт, пока нет работы)
+        self.main.task_progress_label = QLabel("")
+        self.main.task_progress_label.setObjectName("subtitle")
+        self.main.task_progress_label.setVisible(False)
+        layout.addWidget(self.main.task_progress_label)
+
+        self.main.task_cancel_btn = create_button(
+            "Отменить",
+            tooltip="Отменить текущую операцию или наблюдение за обновлением",
+            callback=self.main.cancel_current_task,
+            style="secondary",
+            fixed_height=32,
+        )
+        self.main.task_cancel_btn.setVisible(False)
+        layout.addWidget(self.main.task_cancel_btn)
+
         # Растягиваемое пространство между левыми и правыми кнопками
         layout.addStretch()
 

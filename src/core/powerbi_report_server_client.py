@@ -13,7 +13,8 @@ from datetime import datetime
 from typing import Optional, Dict, Any, List, Union
 from urllib.parse import urljoin
 
-from src.utils.http_retry import request_with_retry
+from src.utils.http_retry import friendly_http_error, request_with_retry
+from src.utils.ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,8 @@ class PowerBIReportServerClient:
         self.debug_data_path = debug_data_path
         if self.debug_data_path:
             os.makedirs(self.debug_data_path, exist_ok=True)
+        # Кэш списков отчётов с временем жизни
+        self._cache = TTLCache(ttl_sec=45)
     
     def _save_raw_data(self, url: str, method: str, data: Union[Dict, List], status_code: int):
         """
@@ -166,7 +169,7 @@ class PowerBIReportServerClient:
                 timeout=timeout, headers=headers,
             )
         except requests.exceptions.RequestException as e:
-            raise APIRequestError(f"Ошибка сети при запросе к {url}: {e}", status_code=None) from e
+            raise APIRequestError(f"Сервер PBIRS недоступен: {e}", status_code=None) from e
         
         # Логируем заголовки ответа для отладки
         logger.debug(f"Ответ от {url}: статус {response.status_code}, заголовки: {dict(response.headers)}")
@@ -180,7 +183,7 @@ class PowerBIReportServerClient:
                     "body": response.text
                 }, response.status_code)
             raise APIRequestError(
-                f"Ошибка {response.status_code} при запросе к {url}: {response.text}",
+                friendly_http_error(response.status_code, response.text, url),
                 status_code=response.status_code
             )
         
@@ -224,17 +227,23 @@ class PowerBIReportServerClient:
             logger.error(f"Ошибка при получении списка отчетов: {e}")
             return []
     
-    def get_extended_reports(self, include_ssrs: bool = True) -> List[Dict[str, Any]]:
+    def get_extended_reports(self, include_ssrs: bool = True,
+                             force: bool = False) -> List[Dict[str, Any]]:
         """
         Получает расширенные данные отчетов с источниками данных и расписаниями.
         Адаптировано из предоставленного скрипта.
         
         Args:
             include_ssrs: Включать ли SSRS отчеты (тип "Reports")
+            force: Не использовать кэш
         
         Returns:
             Список отчетов с расширенными данными
         """
+        cache_key = ('extended', bool(include_ssrs))
+        cached = None if force else self._cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
         try:
             # Функция для получения CacheRefreshPlans с историей
             def get_cache_refresh_plans_for_report(report_type: str, report_id: str):
@@ -319,6 +328,7 @@ class PowerBIReportServerClient:
                     # Продолжаем с другим типом отчетов
             
             logger.info(f"Загружено расширенных отчетов: {len(all_items)}")
+            self._cache.set(cache_key, all_items)
             return all_items
             
         except Exception as e:
@@ -480,6 +490,10 @@ class PowerBIReportServerClient:
         if self.debug_data_path:
             os.makedirs(self.debug_data_path, exist_ok=True)
 
+    def clear_cache(self) -> None:
+        """Сбрасывает кэш списков (перед ручным обновлением данных)."""
+        self._cache.clear()
+
     # ========== Методы управления отчётами ==========
 
     @staticmethod
@@ -525,7 +539,8 @@ class PowerBIReportServerClient:
         
         if response.status_code not in self.SUCCESS_STATUS_CODES:
             raise APIRequestError(
-                f"Ошибка {response.status_code} при скачивании отчёта {report_id}: {response.text}",
+                f"Не удалось скачать отчёт {report_id}. "
+                + friendly_http_error(response.status_code, response.text, ''),
                 status_code=response.status_code
             )
         
@@ -605,7 +620,8 @@ class PowerBIReportServerClient:
         
         if response.status_code not in self.SUCCESS_STATUS_CODES:
             raise APIRequestError(
-                f"Ошибка {response.status_code} при загрузке отчёта {report_id}: {response.text}",
+                f"Не удалось загрузить отчёт {report_id}. "
+                + friendly_http_error(response.status_code, response.text, ''),
                 status_code=response.status_code
             )
         

@@ -947,10 +947,17 @@ class UIPanels:
         self.main.history_dataset_label.setObjectName("subtitle")
         header_layout.addWidget(caption)
         header_layout.addWidget(self.main.history_dataset_label, 1)
-        export_btn = QPushButton("Экспорт истории в CSV")
+        local_btn = QPushButton("Локальная история")
+        local_btn.setObjectName("secondary")
+        local_btn.setToolTip(
+            "Локальные результаты обновлений: фильтры, экспорт в Excel, очистка"
+        )
+        local_btn.clicked.connect(self.main.show_local_history)
+        header_layout.addWidget(local_btn)
+        export_btn = QPushButton("Экспорт истории")
         export_btn.setObjectName("secondary")
         export_btn.setToolTip(
-            "Сохранить локальные результаты обновлений в файл CSV"
+            "Сохранить локальные результаты обновлений в Excel или CSV"
         )
         export_btn.clicked.connect(self.main.export_refresh_history)
         header_layout.addWidget(export_btn)
@@ -1155,6 +1162,24 @@ class UIPanels:
             icon=self._icon('trash'),
         )
         header_layout.addWidget(self.main.logs_clear_btn)
+
+        self.main.logs_open_folder_btn = create_button(
+            "Папка логов",
+            tooltip="Открыть папку с файлами логов",
+            callback=self.main.open_logs_folder,
+            style="secondary",
+            icon=self._icon('logs'),
+        )
+        header_layout.addWidget(self.main.logs_open_folder_btn)
+
+        self.main.logs_diagnostics_btn = create_button(
+            "Диагностика",
+            tooltip="Сохранить диагностический файл: версия, настройки без секретов, лог",
+            callback=self.main.export_diagnostics,
+            style="secondary",
+            icon=self._icon('copy'),
+        )
+        header_layout.addWidget(self.main.logs_diagnostics_btn)
         
         layout.addWidget(header)
         self.main.logs_header = header

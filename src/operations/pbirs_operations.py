@@ -21,6 +21,7 @@ from src.utils.pbirs_data_enricher import enrich_reports_list, extract_data_sour
 from src.utils.pbirs_formatter import format_datetime
 from src.utils.pbix_to_pbit import PbixToPbitError, convert_pbix_to_pbit
 from src.utils.background import run_in_background
+from src.utils.http_retry import check_host_available
 from src.docgen import PbitParseError, generate_documentation
 
 logger = logging.getLogger(__name__)
@@ -144,17 +145,26 @@ class PBIRSOperations(BaseOperations):
                 if not ok2:
                     password = None
         
+        ok, message = check_host_available(server_url.strip())
+        if not ok:
+            self.main_window.log_message(f"✗ {message}")
+            QMessageBox.warning(
+                self.main_window, "Ошибка подключения",
+                "Не удалось подключиться к серверу PBIRS.\n" + message
+            )
+            return False
         # Инициализируем бэкенд
         return self.initialize_backend_pbirs(server_url.strip(), username, password)
     
-    def load_pbirs_reports(self):
+    def load_pbirs_reports(self, reports=None):
         """Загружает отчеты Power BI Report Server с расширенными данными (источники, расписания)."""
         if not self.main_window.client or not hasattr(self.main_window.client, 'get_extended_reports'):
             return
         
         try:
-            # Используем новый метод для получения расширенных данных
-            reports = self.main_window.client.get_extended_reports(include_ssrs=True)
+            # В фоновом режиме готовый список передаётся сюда
+            if reports is None:
+                reports = self.main_window.client.get_extended_reports(include_ssrs=True)
             self.main_window.log_message(f"✓ Загружено отчетов Power BI Report Server: {len(reports)}")
             
             # Обогащаем данные отчетов (добавляем вычисляемые поля)
@@ -711,6 +721,14 @@ class PBIRSOperations(BaseOperations):
         if not client or not hasattr(client, 'execute_cache_refresh_plan'):
             self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
             return
+        if len(reports) > 1:
+            from src.ui.ui_confirm import confirm_batch_action
+            if not confirm_batch_action(
+                self.main_window, "Обновление отчётов PBIRS",
+                f"Запустить обновление для {len(reports)} отчётов?\n"
+                "Это может занять время и нагрузить сервер."
+            ):
+                return
 
         started = 0
         skipped = []
@@ -756,6 +774,14 @@ class PBIRSOperations(BaseOperations):
         if not client or not hasattr(client, 'update_cache_refresh_plan'):
             self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
             return
+        if len(reports) > 1:
+            from src.ui.ui_confirm import confirm_batch_action
+            action_title = "Включить" if enabled else "Отключить"
+            if not confirm_batch_action(
+                self.main_window, "Расписания PBIRS",
+                f"{action_title} расписания для {len(reports)} отчётов?"
+            ):
+                return
 
         action = "включение" if enabled else "отключение"
         done = 0

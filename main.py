@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Точка входа приложения Power BI Dataset Monitor & Manager.
+Точка входа приложения PowerBIManager.
 Запускает графический интерфейс на основе PyQt5 (тема Catppuccin).
 """
 
@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from src.utils.app_paths import is_frozen, log_file_path
+from src.utils.log_mask import SecretMaskFilter
 
 
 def setup_logging():
@@ -29,6 +30,8 @@ def setup_logging():
         handlers.append(logging.StreamHandler())
     if not handlers:
         handlers.append(logging.NullHandler())
+    for handler in handlers:
+        handler.addFilter(SecretMaskFilter())
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',

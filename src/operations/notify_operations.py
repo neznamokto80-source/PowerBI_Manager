@@ -55,11 +55,11 @@ class NotifyOperations:
         return results
 
     def send_telegram_test(self, token, chat_id):
-        return send_telegram(token, chat_id, "Тестовое сообщение от Power BI Dataset Monitor")
+        return send_telegram(token, chat_id, "Тестовое сообщение от PowerBIManager")
 
     def send_email_test(self, config):
         subject = f"{config.get('subject_prefix', '[Power BI Monitor]')} Тестовое письмо"
-        body = "Это тестовое письмо от приложения Power BI Dataset Monitor."
+        body = "Это тестовое письмо от приложения PowerBIManager."
         return send_email(config, subject, body, body)
 
     # ---------- Триггеры ----------

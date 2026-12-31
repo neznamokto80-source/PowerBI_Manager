@@ -15,7 +15,8 @@ from azure.identity import InteractiveBrowserCredential, AzureCliCredential
 import dateutil.parser
 from typing import Optional, Dict, Any, List, Union
 
-from src.utils.http_retry import request_with_retry
+from src.utils.http_retry import friendly_http_error, request_with_retry
+from src.utils.ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,8 @@ class PowerBIClient:
         # Ограничение частоты запросов при частом мониторинге
         self.min_request_interval = 0.2
         self._last_request_at = 0.0
+        # Кэш списков с временем жизни: меньше запросов при мониторинге
+        self._cache = TTLCache(ttl_sec=45)
 
     def _throttle(self):
         """Выдерживает минимальную паузу между запросами."""
@@ -232,11 +235,13 @@ class PowerBIClient:
                 headers=headers, json=body, params=params, timeout=timeout,
             )
         except requests.exceptions.RequestException as e:
-            raise APIRequestError(f"Ошибка сети при запросе к {url}: {e}", status_code=None) from e
+            raise APIRequestError(
+                f"Сервер Power BI недоступен: {e}", status_code=None
+            ) from e
         
         if response.status_code not in self.SUCCESS_STATUS_CODES:
             raise APIRequestError(
-                f"Ошибка {response.status_code} при запросе к {url}: {response.text}",
+                friendly_http_error(response.status_code, response.text, url),
                 status_code=response.status_code
             )
         
@@ -285,7 +290,8 @@ class PowerBIClient:
     def get_datasets_in_workspace(
         self,
         workspace_id: str,
-        excluded_names: Optional[List[str]] = None
+        excluded_names: Optional[List[str]] = None,
+        force: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Возвращает список датасетов в рабочей области.
@@ -301,8 +307,14 @@ class PowerBIClient:
             excluded_names = ["Usage Metrics Model"]
         
         url = f"{self.POWER_BI_API_BASE}/groups/{workspace_id}/datasets"
-        data = self.make_request(url)
-        all_datasets = data.get("value", [])
+        cache_key = ('datasets', workspace_id, tuple(excluded_names or ()))
+        cached = None if force else self._cache.get(cache_key)
+        if cached is not None:
+            all_datasets = cached
+        else:
+            data = self.make_request(url)
+            all_datasets = data.get("value", [])
+            self._cache.set(cache_key, all_datasets)
         
         filtered = []
         for ds in all_datasets:
@@ -352,17 +364,16 @@ class PowerBIClient:
             raise APIRequestError(f"Ошибка сети при экспорте отчёта {report_id}: {e}", status_code=None) from e
 
         if response.status_code != 200:
-            detail = (response.text or '').strip()[:300] or 'пустой ответ'
-            hint = ''
+            detail = (response.text or '').strip()[:200] or 'пустой ответ'
+            message = friendly_http_error(response.status_code, detail, '')
             if response.status_code in (401, 403):
-                hint = (
+                message += (
                     " Нужны права на экспорт PBIX: роль «Участник» или «Администратор» "
                     "рабочей области и право Build на модель. Проверьте также настройку "
                     "тенанта «Скачивание отчётов»."
                 )
             raise APIRequestError(
-                f"Ошибка {response.status_code} при экспорте отчёта {report_id}: "
-                f"{detail}.{hint}",
+                f"Не удалось экспортировать отчёт {report_id}. {message}",
                 status_code=response.status_code
             )
 
@@ -437,16 +448,22 @@ class PowerBIClient:
         data = self.make_request(url)
         return data.get("value", [])
     
-    def get_workspaces(self) -> List[Dict[str, Any]]:
+    def get_workspaces(self, force: bool = False) -> List[Dict[str, Any]]:
         """
         Возвращает список всех рабочих областей.
         
         Returns:
             Список рабочих областей
         """
+        cache_key = ('workspaces',)
+        cached = None if force else self._cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
         url = f"{self.POWER_BI_API_BASE}/groups"
         data = self.make_request(url)
-        return data.get("value", [])
+        result = data.get("value", [])
+        self._cache.set(cache_key, result)
+        return result
     
     def get_auth_method(self) -> Optional[str]:
         """Возвращает метод аутентификации, который был использован."""
@@ -462,6 +479,10 @@ class PowerBIClient:
         self.debug_data_path = debug_data_path
         if self.debug_data_path:
             os.makedirs(self.debug_data_path, exist_ok=True)
+
+    def clear_cache(self) -> None:
+        """Сбрасывает кэш списков (перед ручным обновлением данных)."""
+        self._cache.clear()
 
 
 class AuthenticationError(Exception):

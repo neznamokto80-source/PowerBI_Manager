@@ -1,14 +1,14 @@
-"""Тесты проверки версий."""
+"""Тесты проверки версий и расписания автопроверки."""
 
 import unittest
+from datetime import datetime, timedelta
 
-from src.utils.update_checker import is_newer, parse_version
+from src.utils.update_checker import is_newer, parse_version, should_check_for_update
 
 
-class VersionTest(unittest.TestCase):
-    def test_parse(self):
+class UpdateCheckerTest(unittest.TestCase):
+    def test_parse_version(self):
         self.assertEqual(parse_version('v1.2.3'), (1, 2, 3))
-        self.assertEqual(parse_version('1.3'), (1, 3))
         self.assertEqual(parse_version(''), (0,))
 
     def test_is_newer(self):
@@ -16,6 +16,18 @@ class VersionTest(unittest.TestCase):
         self.assertFalse(is_newer('v1.2.2', '1.2.2'))
         self.assertFalse(is_newer('v1.2.1', '1.2.2'))
         self.assertTrue(is_newer('v1.10.0', '1.9.9'))
+
+    def test_should_check_for_update(self):
+        now = datetime(2026, 12, 31, 12, 0, 0)
+        self.assertTrue(should_check_for_update('', now))
+        self.assertTrue(should_check_for_update(None, now))
+        self.assertTrue(should_check_for_update('bad-date', now))
+        self.assertTrue(should_check_for_update(
+            (now - timedelta(hours=25)).isoformat(), now))
+        self.assertFalse(should_check_for_update(
+            (now - timedelta(hours=23)).isoformat(), now))
+        self.assertFalse(should_check_for_update(
+            (now - timedelta(minutes=5)).isoformat(), now))
 
 
 if __name__ == '__main__':

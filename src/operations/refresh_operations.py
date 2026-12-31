@@ -12,6 +12,8 @@ from PyQt5.QtWidgets import QMessageBox, QDialog
 from PyQt5.QtCore import QTimer
 
 from src.core.powerbi_client import APIRequestError
+from src.core.resource_actions import refresh_resources
+from src.ui.ui_confirm import confirm_batch_action
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +371,11 @@ class RefreshOperations:
             return
         
         count = len(datasets)
+        if count > 1 and not confirm_batch_action(
+            self.main_window, "Автообновление датасетов",
+            f"Включить автообновление для {count} датасетов?"
+        ):
+            return
         self.main_window.log_message(f"Включение автообновления для {count} датасетов...")
         self.main_window.status_bar.showMessage(f"Включение автообновления для {count} датасетов...")
         
@@ -413,6 +420,11 @@ class RefreshOperations:
             return
         
         count = len(datasets)
+        if count > 1 and not confirm_batch_action(
+            self.main_window, "Автообновление датасетов",
+            f"Отключить автообновление для {count} датасетов?"
+        ):
+            return
         self.main_window.log_message(f"Отключение автообновления для {count} датасетов...")
         self.main_window.status_bar.showMessage(f"Отключение автообновления для {count} датасетов...")
         
@@ -457,26 +469,22 @@ class RefreshOperations:
             return
         
         count = len(datasets)
+        if count > 1 and not confirm_batch_action(
+            self.main_window, "Обновление датасетов",
+            f"Запустить обновление для {count} датасетов?\n"
+            "Это может занять время и нагрузить сервер."
+        ):
+            return
         self.main_window.log_message(f"Запуск ручного обновления для {count} датасетов...")
         self.main_window.status_bar.showMessage(f"Запуск обновления для {count} датасетов...")
-        
-        success = 0
-        errors = []
-        
-        for i, dataset in enumerate(datasets):
-            dataset_id = dataset.get('id')
-            dataset_name = dataset.get('name', dataset_id)
-            workspace_id = dataset.get('workspaceId', self.main_window.current_workspace)
-            if not workspace_id:
-                errors.append(f"{dataset_name}: нет рабочей области")
-                continue
-            
-            try:
-                self.main_window.refresh_manager.trigger_manual_refresh(workspace_id, dataset_id)
-                success += 1
-                self.main_window.log_message(f"✓ {dataset_name}: ручное обновление запущено")
-            except Exception as e:
-                errors.append(f"{dataset_name}: {str(e)}")
+
+        # Общий слой операций для облака и сервера
+        results = refresh_resources(self.main_window, datasets)
+        success = sum(1 for r in results if r['ok'])
+        errors = [f"{r['name']}: {r['error']}" for r in results if not r['ok']]
+        for r in results:
+            if r['ok']:
+                self.main_window.log_message(f"✓ {r['name']}: ручное обновление запущено")
         
         # Наблюдение за результатом обновления (автообновление + popup)
         if success > 0:

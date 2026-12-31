@@ -43,7 +43,7 @@ from src import __version__
 from src.ui.design import tokens
 from src.utils.help_text import get_guide_html
 
-APP_NAME = "Power BI Dataset Monitor & Manager"
+APP_NAME = "PowerBIManager"
 APP_VERSION = __version__
 APP_DATE = "декабрь 2026"
 
@@ -53,7 +53,7 @@ DEVELOPER_HANDLE = "@BDV_80"
 DEVELOPER_EMAIL = "beregovoid80@gmail.com"
 DEVELOPMENT_DATE = "декабрь 2026"
 DEVELOPER_AVATAR = os.path.join("assets", "avatr.jpg")
-REPOSITORY_URL = "https://github.com/neznamokto80-source/PowerBIDatasetManager"
+REPOSITORY_URL = "https://github.com/neznamokto80-source/PowerBI_Manager"
 AVATAR_SIZE = 132
 AVATAR_RADIUS = 18
 
@@ -458,7 +458,7 @@ class HelpDialog(QDialog):
         )
         return (
             "<p>Технологии и библиотеки, на которых построен "
-            "Power BI Dataset Monitor &amp; Manager:</p>"
+            "PowerBIManager:</p>"
             '<table cellspacing="0" cellpadding="0" width="100%">'
             f"{rows}</table>"
         )

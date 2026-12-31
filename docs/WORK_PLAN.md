@@ -1,6 +1,6 @@
 # План работ: перевод на PyQt5 + стиль Catppuccin (как в D:\git\BO\gui) + pyproject.toml
 
-> Задача: перевести приложение Power BI Dataset Monitor & Manager с PyQt6 на **PyQt5**,
+> Задача: перевести приложение PowerBIManager с PyQt6 на **PyQt5**,
 > применить цветовую гамму/шрифты **Catppuccin** как в проекте `D:\git\BO\gui`
 > (сохранив текущую структуру интерфейса: сплиттер + табы),
 > и заменить `requirements.txt` на `pyproject.toml`.

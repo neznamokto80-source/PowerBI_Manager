@@ -5,16 +5,18 @@
 
 Хранит записи, которые собрало наблюдение за обновлением:
 время окончания, режим, имя, статус, длительность наблюдения.
+Есть фильтры, экспорт в CSV и Excel, очистка старых записей.
 """
 
 import csv
 import logging
 import os
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from src.utils import app_paths
+from src.utils.xlsx_writer import write_xlsx
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,21 @@ CREATE TABLE IF NOT EXISTS refresh_results (
     duration_sec REAL
 )
 """
+
+_CSV_HEADERS = ['Завершено', 'Режим', 'Имя', 'Статус', 'Длительность, с']
+
+
+def _date_bound(value, end: bool) -> str:
+    """Приводит дату фильтра к строке 'YYYY-MM-DD HH:MM:SS'."""
+    if isinstance(value, datetime):
+        text = value.strftime('%Y-%m-%d %H:%M:%S')
+    elif hasattr(value, 'isoformat'):
+        text = value.isoformat()
+    else:
+        text = str(value).strip()
+    if len(text) == 10:
+        text += ' 23:59:59' if end else ' 00:00:00'
+    return text
 
 
 class RefreshHistory:
@@ -57,11 +74,29 @@ class RefreshHistory:
 
     def recent(self, limit: int = 500) -> List[Dict[str, Any]]:
         """Возвращает последние записи (сначала новые)."""
-        cursor = self._conn.execute(
-            "SELECT finished_at, mode, name, status, duration_sec "
-            "FROM refresh_results ORDER BY id DESC LIMIT ?",
-            (int(limit),),
-        )
+        return self.query(limit=limit)
+
+    def query(self, date_from=None, date_to=None, name: str = '',
+              status: str = '', limit: int = 500) -> List[Dict[str, Any]]:
+        """Возвращает записи с фильтром по датам, имени и статусу."""
+        sql = ("SELECT finished_at, mode, name, status, duration_sec "
+               "FROM refresh_results WHERE 1=1")
+        params: List[Any] = []
+        if date_from:
+            sql += " AND finished_at >= ?"
+            params.append(_date_bound(date_from, end=False))
+        if date_to:
+            sql += " AND finished_at <= ?"
+            params.append(_date_bound(date_to, end=True))
+        if name and str(name).strip():
+            sql += " AND name LIKE ?"
+            params.append(f"%{str(name).strip()}%")
+        if status and str(status).strip():
+            sql += " AND status LIKE ?"
+            params.append(f"%{str(status).strip()}%")
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(int(limit))
+        cursor = self._conn.execute(sql, params)
         return [
             {
                 'finished_at': row[0],
@@ -77,19 +112,49 @@ class RefreshHistory:
         cursor = self._conn.execute("SELECT COUNT(*) FROM refresh_results")
         return int(cursor.fetchone()[0])
 
-    def export_csv(self, path: str) -> int:
+    def delete_older_than(self, days: int) -> int:
+        """Удаляет записи старше указанного числа дней. Возвращает число удалённых."""
+        cutoff = (datetime.now() - timedelta(days=int(days))).strftime('%Y-%m-%d %H:%M:%S')
+        cursor = self._conn.execute(
+            "DELETE FROM refresh_results WHERE finished_at < ?", (cutoff,)
+        )
+        self._conn.commit()
+        return int(cursor.rowcount or 0)
+
+    def clear(self) -> int:
+        """Удаляет все записи. Возвращает число удалённых."""
+        total = self.count()
+        self._conn.execute("DELETE FROM refresh_results")
+        self._conn.commit()
+        return total
+
+    def _rows_for_export(self, rows=None):
+        rows = rows if rows is not None else self.recent(limit=100000)
+        result = []
+        for row in rows:
+            duration = row.get('duration_sec')
+            result.append([
+                row.get('finished_at', ''),
+                row.get('mode', ''),
+                row.get('name', ''),
+                row.get('status', ''),
+                '' if duration is None else round(float(duration), 1),
+            ])
+        return result
+
+    def export_csv(self, path: str, rows=None) -> int:
         """Сохраняет историю в CSV. Возвращает число записей."""
-        rows = self.recent(limit=100000)
+        data_rows = self._rows_for_export(rows)
         with open(path, 'w', encoding='utf-8-sig', newline='') as handle:
             writer = csv.writer(handle, delimiter=';')
-            writer.writerow(['Завершено', 'Режим', 'Имя', 'Статус', 'Длительность, с'])
-            for row in rows:
-                duration = row['duration_sec']
-                writer.writerow([
-                    row['finished_at'], row['mode'], row['name'], row['status'],
-                    '' if duration is None else round(float(duration), 1),
-                ])
-        return len(rows)
+            writer.writerow(_CSV_HEADERS)
+            writer.writerows(data_rows)
+        return len(data_rows)
+
+    def export_xlsx(self, path: str, rows=None) -> int:
+        """Сохраняет историю в Excel (.xlsx). Возвращает число записей."""
+        data_rows = self._rows_for_export(rows)
+        return write_xlsx(path, _CSV_HEADERS, data_rows, sheet_name='История')
 
     def close(self) -> None:
         try:

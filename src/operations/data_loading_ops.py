@@ -15,6 +15,7 @@ from src.operations.base_operations import BaseOperations
 from src.ui.theme_colors import ThemeColors
 from src.ui.widgets.components import make_strip_icon, PILL_ROLE
 from src.core.data_provider import get_data_provider
+from src.utils.background import CancelToken, run_in_background
 
 logger = logging.getLogger(__name__)
 
@@ -76,62 +77,141 @@ class DataLoadingMethods(BaseOperations):
     # ========== Основные методы ==========
     
     def refresh_data(self):
-        """Обновление данных для текущего режима (service или server)."""
-        self.main_window.set_busy(True)
-        # Используем контекстный менеджер для автоматического управления прогресс-баром
-        with self.progress.with_progress("Загрузка данных...", indeterminate=True):
+        """Обновление данных в фоне: прогресс, прошедшее время и отмена."""
+        mw = self.main_window
+        worker = getattr(self, '_refresh_worker', None)
+        if worker is not None and worker.isRunning():
+            return
+        mode = mw.current_mode
+        if mode == 'server':
+            if not mw.client:
+                mw.log_message("Не подключено к Power BI Report Server")
+                mw.status_bar.showMessage("Не подключено к PBIRS", 3000)
+                mw.show_toast("Нет подключения к PBIRS", "info")
+                return
+        else:
+            if not mw.client or not mw.current_workspace:
+                mw.log_message("Не подключено к Power BI или не выбрана рабочая область")
+                mw.status_bar.showMessage("Не подключено к Power BI", 3000)
+                mw.show_toast("Нет подключения к Power BI", "info")
+                return
+        try:
+            if hasattr(mw.client, 'clear_cache'):
+                mw.client.clear_cache()
+        except Exception:
+            pass
+        token = CancelToken()
+        mw.log_message("Обновление данных...")
+        mw.status_bar.showMessage("Обновление данных...")
+        if hasattr(mw, 'start_task_progress'):
+            mw.start_task_progress("Обновление данных", token)
+        if hasattr(mw, 'set_busy'):
+            mw.set_busy(True)
+
+        def task(tok, report):
+            report(5, "Обновление данных")
+            if mode == 'server':
+                return ('server', self._fetch_pbirs_reports_bg(tok, report))
+            return ('service', self._fetch_service_datasets_bg(tok, report))
+
+        def on_progress(_percent, text):
+            if hasattr(mw, 'update_task_progress'):
+                mw.update_task_progress(text or "Обновление данных")
+
+        def done(result):
+            self._refresh_worker = None
+            kind, payload = result
             try:
-                self.main_window.log_message("Обновление данных...")
-                self.main_window.status_bar.showMessage("Обновление данных...")
-                
-                if self.main_window.current_mode == 'server':
-                    # Режим PBIRS (server)
-                    if not self.main_window.client:
-                        self.main_window.log_message("Не подключено к Power BI Report Server")
-                        self.main_window.status_bar.showMessage("Не подключено к PBIRS", 3000)
-                        self.main_window.show_toast("Нет подключения к PBIRS", "info")
-                        return
-                    
-                    # Загружаем отчеты PBIRS (внутри load_pbirs_reports уже применяются фильтры)
-                    self.main_window.load_pbirs_reports()
-                    
-                    # Применяем все фильтры (папка + чекбоксы) ко всем PBIRS-вкладкам
-                    if hasattr(self.main_window, 'apply_filters'):
-                        self.main_window.apply_filters()
-                    
-                    self.main_window.status_bar.showMessage("Данные PBIRS обновлены", 3000)
-                    self.main_window.log_message("✓ Данные PBIRS обновлены")
-                    count = len(getattr(self.main_window, 'pbirs_reports', []) or [])
-                    self.main_window.show_toast(f"Обновлено отчётов: {count}", "success")
-                    
+                if kind == 'server':
+                    self._apply_pbirs_reports_bg(payload)
                 else:
-                    # Режим Power BI Service (service)
-                    if not self.main_window.client or not self.main_window.current_workspace:
-                        self.main_window.log_message("Не подключено к Power BI или не выбрана рабочая область")
-                        self.main_window.status_bar.showMessage("Не подключено к Power BI", 3000)
-                        self.main_window.show_toast("Нет подключения к Power BI", "info")
-                        return
-                    
-                    # Обновляем список датасетов
-                    self.main_window.load_datasets()
-                    
-                    # Если есть выбранный датасет, обновляем его детали
-                    if self.main_window.current_dataset:
-                        self.main_window.update_dataset_details(self.main_window.current_dataset)
-                    
-                    self.main_window.status_bar.showMessage("Данные обновлены", 3000)
-                    self.main_window.log_message("✓ Данные обновлены")
-                    self.main_window.show_toast(f"Обновлено датасетов: {len(self.main_window.datasets)}", "success")
-                
-                self.main_window.update_workflow_step()
-                self.main_window.check_refresh_watch()
-            except Exception as e:
-                self.main_window.log_message(f"✗ Ошибка при обновлении данных: {e}")
-                self.main_window.status_bar.showMessage("Ошибка обновления", 5000)
-                self.main_window.show_toast("Ошибка обновления", "error")
+                    self._apply_service_datasets_bg(payload)
+            except Exception as exc:
+                self._on_refresh_error(exc)
             finally:
-                self.main_window.set_busy(False)
-    
+                self._finish_refresh_bg()
+
+        def fail(error):
+            self._refresh_worker = None
+            self._on_refresh_error(error)
+            self._finish_refresh_bg()
+
+        def cancelled():
+            self._refresh_worker = None
+            mw.status_bar.showMessage("Обновление отменено", 4000)
+            mw.log_message("Обновление данных отменено")
+            if hasattr(mw, 'show_toast'):
+                mw.show_toast("Обновление отменено", "info")
+            self._finish_refresh_bg()
+
+        self._refresh_worker = run_in_background(
+            mw, task, done, fail, on_progress=on_progress,
+            cancellable=True, on_cancelled=cancelled,
+        )
+
+    def _finish_refresh_bg(self):
+        mw = self.main_window
+        if hasattr(mw, 'stop_task_progress'):
+            mw.stop_task_progress()
+        if hasattr(mw, 'set_busy'):
+            mw.set_busy(False)
+
+    def _on_refresh_error(self, error):
+        mw = self.main_window
+        mw.log_message(f"✗ Ошибка при обновлении данных: {error}")
+        mw.status_bar.showMessage("Ошибка обновления", 5000)
+        if hasattr(mw, 'show_toast'):
+            mw.show_toast("Ошибка обновления", "error")
+
+    def _fetch_service_datasets_bg(self, token, report):
+        mw = self.main_window
+        token.raise_if_cancelled()
+        workspace_id = mw.current_workspace
+        report(20, "Загрузка датасетов")
+        if mw.integration:
+            datasets = mw.integration.get_dataset_list(workspace_id)
+        else:
+            datasets = mw.client.get_datasets_in_workspace(workspace_id)
+        token.raise_if_cancelled()
+        return list(datasets or [])
+
+    def _apply_service_datasets_bg(self, datasets):
+        mw = self.main_window
+        for ds in datasets:
+            self._enrich_dataset_refresh_info(ds)
+        mw.datasets = datasets
+        mw.log_message(f"✓ Загружено датасетов: {len(datasets)}")
+        self.update_stats(datasets)
+        mw.apply_filters()
+        if mw.current_dataset:
+            mw.update_dataset_details(mw.current_dataset)
+        mw.status_bar.showMessage("Данные обновлены", 3000)
+        mw.log_message("✓ Данные обновлены")
+        mw.show_toast(f"Обновлено датасетов: {len(datasets)}", "success")
+        mw.update_workflow_step()
+        mw.check_refresh_watch()
+
+    def _fetch_pbirs_reports_bg(self, token, report):
+        mw = self.main_window
+        token.raise_if_cancelled()
+        report(20, "Загрузка отчётов PBIRS")
+        reports = mw.client.get_extended_reports(include_ssrs=True)
+        token.raise_if_cancelled()
+        return reports
+
+    def _apply_pbirs_reports_bg(self, reports):
+        mw = self.main_window
+        if hasattr(mw, 'load_pbirs_reports'):
+            mw.load_pbirs_reports(reports)
+        if hasattr(mw, 'apply_filters'):
+            mw.apply_filters()
+        count = len(getattr(mw, 'pbirs_reports', []) or [])
+        mw.status_bar.showMessage("Данные PBIRS обновлены", 3000)
+        mw.log_message("✓ Данные PBIRS обновлены")
+        mw.show_toast(f"Обновлено отчётов: {count}", "success")
+        mw.update_workflow_step()
+        mw.check_refresh_watch()
+
     def load_workspaces(self):
         """Загружает список рабочих областей (для service) или папок отчетов (для server)."""
         # Используем контекстный менеджер для автоматического управления прогресс-баром

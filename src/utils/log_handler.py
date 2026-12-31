@@ -82,7 +82,8 @@ class QTextEditLogHandler(logging.Handler, QObject):
     def emit(self, record):
         """Переопределение emit для отправки сообщения в UI."""
         try:
-            raw = record.getMessage()
+            from src.utils.log_mask import mask_text
+            raw = mask_text(record.getMessage())
             level_key = self._level_to_key(record.levelno)
             if level_key == "info" and raw.strip().startswith("✓"):
                 level_key = "ok"

@@ -101,6 +101,14 @@ class SettingsDialog(QDialog):
         refresh_layout.addWidget(self._auto_refresh_on_refresh_cb)
         layout.addWidget(refresh_group)
 
+        update_group = QGroupBox("Обновления программы")
+        update_layout = QVBoxLayout(update_group)
+        self._update_check_cb = QCheckBox(
+            "Проверять новую версию при запуске (не чаще раза в сутки)"
+        )
+        update_layout.addWidget(self._update_check_cb)
+        layout.addWidget(update_group)
+
         pbit_group = QGroupBox("Конвертация PBIX → PBIT (pbi-tools)")
         pbit_layout = QVBoxLayout(pbit_group)
         pbit_row = QHBoxLayout()
@@ -238,7 +246,7 @@ class SettingsDialog(QDialog):
             return
         try:
             TelegramClient(token).send_message(
-                chat_id, "Тестовое сообщение от Power BI Dataset Monitor"
+                chat_id, "Тестовое сообщение от PowerBIManager"
             )
             self._tg_status.setText("✓ Тестовое сообщение отправлено")
         except Exception as e:
@@ -343,7 +351,7 @@ class SettingsDialog(QDialog):
         try:
             EmailSender(cfg).send(
                 f"{cfg['subject_prefix']} Тестовое письмо",
-                "Это тестовое письмо от приложения Power BI Dataset Monitor."
+                "Это тестовое письмо от приложения PowerBIManager."
             )
             self._em_status.setText("✓ Тестовое письмо отправлено")
         except Exception as e:
@@ -429,6 +437,9 @@ class SettingsDialog(QDialog):
         self._auto_refresh_on_refresh_cb.setChecked(
             bool(data.get('auto_refresh_on_refresh_enabled', True))
         )
+        self._update_check_cb.setChecked(
+            bool(data.get('update_check_enabled', True))
+        )
 
         tg = data.get('telegram', {})
         self._tg_enabled.setChecked(bool(tg.get('enabled')))
@@ -477,6 +488,7 @@ class SettingsDialog(QDialog):
             'monitor_interval_sec': self._interval_combo.currentData(),
             'refresh_result_popup_enabled': self._refresh_popup_cb.isChecked(),
             'auto_refresh_on_refresh_enabled': self._auto_refresh_on_refresh_cb.isChecked(),
+            'update_check_enabled': self._update_check_cb.isChecked(),
             'telegram': {
                 'enabled': self._tg_enabled.isChecked(),
                 'bot_token': self._tg_token.text().strip(),
@@ -526,6 +538,7 @@ class SettingsDialog(QDialog):
         self.settings.set('monitor_interval_sec', data['monitor_interval_sec'])
         self.settings.set('refresh_result_popup_enabled', data['refresh_result_popup_enabled'])
         self.settings.set('auto_refresh_on_refresh_enabled', data['auto_refresh_on_refresh_enabled'])
+        self.settings.set('update_check_enabled', data['update_check_enabled'])
         self.settings.update_section('telegram', data['telegram'])
         self.settings.update_section('email', data['email'])
         self.settings.update_section('notify', data['notify'])

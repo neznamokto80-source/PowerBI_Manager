@@ -4,6 +4,7 @@ import os
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ.setdefault('POWERBIMANAGER_NO_UPDATE_CHECK', '1')
 
 from PyQt5.QtWidgets import QApplication  # noqa: E402
 
@@ -96,6 +97,44 @@ class RefreshWatchTest(unittest.TestCase):
         self.window._reset_backend_for_mode_switch('server')
         self.assertEqual(self.window._refresh_watch_items, [])
         self.assertFalse(self.window.auto_refresh_enabled)
+
+    def test_progress_panel_shows_watch_and_cancel(self):
+        self.window.datasets = [{'id': 'a', 'status': 'InProgress'}]
+        self.window.start_refresh_watch([{'id': 'a', 'name': 'A'}])
+        text = self.window.task_progress_label.text()
+        self.assertIn('Обновление: 0 из 1', text)
+        self.assertIn('прошло', text)
+        self.window.cancel_current_task()
+        self.assertEqual(self.window._refresh_watch_items, [])
+        self.assertEqual(self.window.task_progress_label.text(), '')
+
+    def test_background_refresh_updates_datasets(self):
+        import time as _time
+
+        class FakeClient:
+            def clear_cache(self):
+                pass
+
+            def get_datasets_in_workspace(self, workspace_id):
+                return [{'id': 'd1', 'name': 'Dataset', 'status': 'Completed'}]
+
+        self.window.current_workspace = 'ws1'
+        self.window.client = FakeClient()
+        self.window.integration = None
+        self.window.data_loading_methods.refresh_data()
+        worker = self.window.data_loading_methods._refresh_worker
+        self.assertIsNotNone(worker)
+        self.assertTrue(worker.wait(5000))
+        deadline = _time.time() + 5
+        while _time.time() < deadline and not self.window.datasets:
+            self.app.processEvents()
+            _time.sleep(0.01)
+        self.assertEqual([d['id'] for d in self.window.datasets], ['d1'])
+        self.assertIsNone(self.window.data_loading_methods._refresh_worker)
+        # Полоса новой версии создаётся внутри окна
+        self.window._show_update_banner('v9.9.9', 'https://example.test/release')
+        self.assertIn('v9.9.9', self.window._update_banner.label.text())
+        self.assertEqual(self.window._update_banner.download_btn.text(), 'Скачать')
 
 
 if __name__ == '__main__':

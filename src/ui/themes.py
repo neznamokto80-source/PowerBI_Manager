@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Темы оформления для GUI Power BI Dataset Monitor & Manager.
+Темы оформления для GUI PowerBIManager.
 
 Обёртка совместимости над дизайн-системой (ui.design, по образцу CMDB):
 QSS генерируется из токенов палитры, здесь остаются привычные имена

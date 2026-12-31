@@ -36,7 +36,7 @@ src/
     notify_operations.py     # ручная отправка сводки, запуск/остановка таймера рассылки
 ```
 
-Новые зависимости не нужны: Telegram Bot API — через `requests` (уже есть), Email — через `smtplib` (стандартная библиотека), хранение настроек — `json` в `%APPDATA%\PowerBIDatasetManager\settings.json` (или `~/.config/...` вне Windows).
+Новые зависимости не нужны: Telegram Bot API — через `requests` (уже есть), Email — через `smtplib` (стандартная библиотека), хранение настроек — `json` в `%APPDATA%\PowerBIManager\settings.json` (или `~/.config/...` вне Windows).
 
 ---
 

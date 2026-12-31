@@ -1,5 +1,5 @@
 """
-Пакет Power BI Dataset Monitor & Manager.
+Пакет PowerBIManager.
 """
 
 __version__ = "1.3.0"
