@@ -44,7 +44,8 @@ class NotifierTest(unittest.TestCase):
         text = build_daily_summary(_FakeApp('service', datasets=self.datasets))
         self.assertIn('Сбои обновления (1):', text)
         self.assertIn('• Sales Daily — Failed', text)
-        self.assertIn('Причина: ModelRefreshFailed: Таймаут источника <Sales>', text)
+        self.assertIn('Причина: Таймаут источника <Sales>', text)
+        self.assertIn('Код ошибки: ModelRefreshFailed', text)
         self.assertIn('Последнее обновление: 31.12.2026 09:02', text)
         self.assertIn('Время работы: 2 мин 5 с', text)
         self.assertNotIn('• Finance —', text)
@@ -70,7 +71,8 @@ class NotifierTest(unittest.TestCase):
         plain = build_error_notification(self.datasets, 'service', html_mode=False)
         html = build_error_notification(self.datasets, 'service', html_mode=True)
         self.assertIn('⚠ Новые ошибки обновления:', plain)
-        self.assertIn('Причина: ModelRefreshFailed: Таймаут источника <Sales>', plain)
+        self.assertIn('Причина: Таймаут источника <Sales>', plain)
+        self.assertIn('Код ошибки: ModelRefreshFailed', plain)
         self.assertIn('Время работы: 2 мин 5 с', plain)
         self.assertIn('&lt;Sales&gt;', html)
         self.assertIn('<b>Sales Daily</b>', html)
@@ -100,7 +102,10 @@ class NotifierTest(unittest.TestCase):
         self.assertEqual(details[0]['duration_sec'], 60.0)
         statuses = collect_status_details(reports, 'server')
         self.assertEqual(statuses[0]['status'], 'Failed')
-        self.assertEqual(len(build_error_notification(reports, 'server').splitlines()), 5)
+        notification = build_error_notification(reports, 'server')
+        self.assertIn('• Finance Report — Failed', notification)
+        self.assertIn('Причина: Истек срок действия учетных данных', notification)
+        self.assertIn('Время работы: 1 мин', notification)
 
 
 if __name__ == '__main__':

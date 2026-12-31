@@ -134,7 +134,10 @@ def format_failure_details(details, html_mode: bool = False,
             lines.append(f"• {name} — {status}")
         error = str(detail.get('error') or '').strip()
         if error:
-            lines.append(f"    Причина: {esc(error)}")
+            error_lines = error.splitlines()
+            lines.append(f"    Причина: {esc(error_lines[0])}")
+            for extra_line in error_lines[1:]:
+                lines.append(f"      {esc(extra_line)}")
         last_run = str(detail.get('last_run') or '').strip()
         if last_run:
             lines.append(f"    Последнее обновление: {esc(last_run)}")

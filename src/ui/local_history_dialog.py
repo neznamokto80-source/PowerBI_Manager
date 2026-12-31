@@ -137,12 +137,15 @@ class LocalHistoryDialog(QDialog):
                 error_reason,
             ]
             for col, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
-                if col == 3:
-                    item.setToolTip(build_status_tooltip(
-                        saved_status, error_reason, duration))
-                elif col == 5 and error_reason:
+                if col == 5 and error_reason:
+                    first_line = error_reason.splitlines()[0]
+                    item = QTableWidgetItem(first_line)
                     item.setToolTip(error_reason)
+                else:
+                    item = QTableWidgetItem(str(value))
+                    if col == 3:
+                        item.setToolTip(build_status_tooltip(
+                            saved_status, error_reason, duration))
                 self.table.setItem(row, col, item)
         self.count_label.setText(
             f"Записей: {len(self._rows)} (всего в истории: {self.history.count()})"

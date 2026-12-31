@@ -163,7 +163,7 @@ class DatasetDetailsDialog(QDialog):
         # Получаем информацию о последнем обновлении
         from src.utils.refresh_info import (
             build_status_tooltip, extract_refresh_duration,
-            extract_refresh_error,
+            extract_refresh_error_details,
         )
         from src.utils.stats_calculator import format_duration
         last_refresh_info = dataset.get('last_refresh', {})
@@ -171,7 +171,7 @@ class DatasetDetailsDialog(QDialog):
         refresh_error = ''
         refresh_duration = None
         if isinstance(last_refresh_info, dict) and last_refresh_info:
-            refresh_error = extract_refresh_error(last_refresh_info)
+            refresh_error = extract_refresh_error_details(last_refresh_info)
             refresh_duration = extract_refresh_duration(last_refresh_info)
             end_time = last_refresh_info.get('endTime', '')
             refresh_status = last_refresh_info.get('status', '')
@@ -195,11 +195,18 @@ class DatasetDetailsDialog(QDialog):
                 details_parts.append(f'Тип: {refresh_type}')
             if refresh_duration is not None:
                 details_parts.append(f'Время работы: {format_duration(refresh_duration)}')
+            base_details = '; '.join(details_parts)
             if refresh_error:
-                details_parts.append(f'Причина ошибки: {refresh_error}')
-            
-            if details_parts:
-                last_refresh_details = '; '.join(details_parts)
+                error_lines = refresh_error.splitlines()
+                if len(error_lines) == 1:
+                    base_details += f"\nПричина ошибки: {error_lines[0]}"
+                else:
+                    base_details += (
+                        "\nПричина ошибки:\n" + "\n".join(error_lines)
+                    )
+            base_details = base_details.lstrip('\n')
+            if base_details:
+                last_refresh_details = base_details
 
         self.detail_name.setText(name)
         self.detail_id.setText(dataset_id)
@@ -221,7 +228,12 @@ class DatasetDetailsDialog(QDialog):
             except Exception:
                 url = None
         if url:
-            self.detail_link.setText(f'<a href="{url}">Открыть в Power BI</a>')
+            link_text = (
+                'Открыть отчёт в Power BI'
+                if dataset.get('report_url') or dataset.get('report_id')
+                else 'Открыть в Power BI'
+            )
+            self.detail_link.setText(f'<a href="{url}">{link_text}</a>')
         else:
             self.detail_link.setText("—")
 

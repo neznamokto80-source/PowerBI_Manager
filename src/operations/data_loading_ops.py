@@ -383,9 +383,13 @@ class DataLoadingMethods(BaseOperations):
             self.main_window._updating_tables = False
 
     def _fill_dataset_table(self, table, datasets):
-        table.setRowCount(len(datasets))
-        for row, ds in enumerate(datasets):
-            name = ds.get('name', 'Без имени')
+        from src.utils.report_links import CLOUD_TYPE_LABELS, cloud_object_rows
+        rows = cloud_object_rows(datasets)
+        table.setRowCount(len(rows))
+        for row, cloud_row in enumerate(rows):
+            ds = cloud_row['dataset']
+            name = cloud_row['name']
+            row_type = CLOUD_TYPE_LABELS.get(cloud_row['type'], '')
             # Получаем ID рабочей области из разных возможных ключей
             workspace_id = ds.get('workspaceId') or ds.get('workspace_id', '')
             workspace = self.main_window.get_workspace_name(workspace_id)
@@ -428,9 +432,20 @@ class DataLoadingMethods(BaseOperations):
             table.setItem(row, 6, QTableWidgetItem(next_refresh))
             table.setItem(row, 7, QTableWidgetItem(auto_refresh_status))
 
-            # Колонка 8: прямая ссылка на датасет в Power BI
+            # Колонка 8: тип объекта (отчёт или датасет)
+            type_item = QTableWidgetItem(row_type)
+            if cloud_row.get('report') is not None:
+                type_item.setToolTip(
+                    f"Отчёт: {name} (датасет: {ds.get('name', '')})"
+                )
+            else:
+                type_item.setToolTip(f"Датасет: {name}")
+            table.setItem(row, 8, type_item)
+
+            # Колонка 9: прямая ссылка на отчёт или датасет в Power BI
             try:
-                url = self.main_window.get_dataset_url(ds) or ''
+                url = (cloud_row.get('url')
+                       or self.main_window.get_dataset_url(ds) or '')
             except Exception:
                 url = ''
             url_item = QTableWidgetItem("Открыть" if url else "")
@@ -441,7 +456,7 @@ class DataLoadingMethods(BaseOperations):
                 font = url_item.font()
                 font.setUnderline(True)
                 url_item.setFont(font)
-            table.setItem(row, 8, url_item)
+            table.setItem(row, 9, url_item)
 
             # Числа и даты — по правому краю, название — по левому
             for _col in (5, 6):
@@ -565,24 +580,26 @@ class DataLoadingMethods(BaseOperations):
             rtype = entry.get('refreshType', '')
             from src.utils.refresh_info import (
                 build_status_tooltip, extract_refresh_duration,
-                extract_refresh_error,
+                extract_refresh_error_details,
             )
             from src.utils.stats_calculator import format_duration
             duration_sec = extract_refresh_duration(entry)
             duration = (format_duration(duration_sec)
                         if duration_sec is not None else '—')
-            error_reason = extract_refresh_error(entry)
+            error_details = extract_refresh_error_details(entry)
+            error_reason = (error_details.splitlines()[0]
+                            if error_details else '')
             table.setItem(row, 0, QTableWidgetItem(str(start)))
             table.setItem(row, 1, QTableWidgetItem(str(end)))
             status_item = QTableWidgetItem(str(status))
             status_item.setToolTip(build_status_tooltip(
-                status, error_reason, duration_sec))
+                status, error_details, duration_sec))
             table.setItem(row, 2, status_item)
             table.setItem(row, 3, QTableWidgetItem(str(rtype)))
             table.setItem(row, 4, QTableWidgetItem(str(duration)))
             reason_item = QTableWidgetItem(error_reason)
-            if error_reason:
-                reason_item.setToolTip(error_reason)
+            if error_details:
+                reason_item.setToolTip(error_details)
             table.setItem(row, 5, reason_item)
     
     def get_workspace_name(self, workspace_id):
@@ -670,7 +687,7 @@ class DataLoadingMethods(BaseOperations):
         # Получаем информацию о последнем обновлении
         from src.utils.refresh_info import (
             build_status_tooltip, extract_refresh_duration,
-            extract_refresh_error,
+            extract_refresh_error_details,
         )
         from src.utils.stats_calculator import format_duration
         last_refresh_info = dataset.get('last_refresh', {})
@@ -678,7 +695,7 @@ class DataLoadingMethods(BaseOperations):
         refresh_error = ''
         refresh_duration = None
         if isinstance(last_refresh_info, dict) and last_refresh_info:
-            refresh_error = extract_refresh_error(last_refresh_info)
+            refresh_error = extract_refresh_error_details(last_refresh_info)
             refresh_duration = extract_refresh_duration(last_refresh_info)
             end_time = last_refresh_info.get('endTime', '')
             refresh_status = last_refresh_info.get('status', '')
@@ -707,11 +724,18 @@ class DataLoadingMethods(BaseOperations):
                 details_parts.append(f'Тип: {refresh_type}')
             if refresh_duration is not None:
                 details_parts.append(f'Время работы: {format_duration(refresh_duration)}')
+            base_details = '; '.join(details_parts)
             if refresh_error:
-                details_parts.append(f'Причина ошибки: {refresh_error}')
-            
-            if details_parts:
-                last_refresh_details = '; '.join(details_parts)
+                error_lines = refresh_error.splitlines()
+                if len(error_lines) == 1:
+                    base_details += f"\nПричина ошибки: {error_lines[0]}"
+                else:
+                    base_details += (
+                        "\nПричина ошибки:\n" + "\n".join(error_lines)
+                    )
+            base_details = base_details.lstrip('\n')
+            if base_details:
+                last_refresh_details = base_details
         
         # Обновляем поля деталей
         self.main_window.detail_name.setText(name)

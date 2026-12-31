@@ -22,7 +22,9 @@ from src.ui.themes import THEMES, DEFAULT_THEME_NAME
 from src.ui.table_export import copy_table_to_clipboard_and_notify
 from src.core.settings_manager import SettingsManager
 from src.operations.notify_operations import NotifyOperations
-from src.utils.report_links import cloud_dataset_url, pbirs_base_url, pbirs_report_url
+from src.utils.report_links import (
+    cloud_dataset_url, cloud_report_url, pbirs_base_url, pbirs_report_url,
+)
 from src.utils.stats_calculator import calc_refresh_state, format_duration
 
 # Импорт классов операций (после рефакторинга)
@@ -525,6 +527,21 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
             return None
         workspace_id = (dataset.get('workspaceId') or dataset.get('workspace_id')
                         or dataset.get('workspace') or self.current_workspace)
+        report_url = str(dataset.get('report_url') or '').strip()
+        if report_url:
+            return report_url
+        for report in dataset.get('cloud_reports') or []:
+            if not isinstance(report, dict):
+                continue
+            url = str(report.get('webUrl') or '').strip()
+            if not url:
+                url = cloud_report_url(workspace_id, report.get('id'))
+            if url:
+                return url
+        if dataset.get('report_id'):
+            url = cloud_report_url(workspace_id, dataset.get('report_id'))
+            if url:
+                return url
         return cloud_dataset_url(workspace_id, dataset.get('id'))
 
     def open_selected_dataset_link(self, datasets=None):
@@ -574,7 +591,7 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
         выбирает датасет или отчёт для вкладки «Детали»."""
         sender = self.sender()
         if sender is getattr(self, 'dataset_table', None):
-            if col == 8:
+            if col == 9:
                 item = sender.item(row, col)
                 url = ''
                 if item is not None:

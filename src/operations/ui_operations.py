@@ -511,18 +511,22 @@ class UIOperations:
         for item in table.selectedItems():
             selected_rows.add(item.row())
         
-        # Для каждой выбранной строки находим датасет
-        for row in selected_rows:
+        # Для каждой выбранной строки находим датасет (без повторов)
+        seen_ids = set()
+        for row in sorted(selected_rows):
             if row < 0 or row >= table.rowCount():
                 continue
             # Получаем ID датасета из колонки 3 (ID датасета)
             id_item = table.item(row, 3)
             if id_item:
                 dataset_id = id_item.text()
+                if dataset_id in seen_ids:
+                    continue
                 # Ищем датасет в общем списке
                 for ds in self.main_window.datasets:
                     if ds.get('id') == dataset_id:
                         selected_datasets.append(ds)
+                        seen_ids.add(dataset_id)
                         break
         
         return selected_datasets
@@ -634,13 +638,37 @@ class UIOperations:
                 menu.addAction(refresh_action)
                 menu.addAction(details_action)
         
-        # Прямая ссылка на датасет в Power BI
+        # Прямая ссылка на выбранный объект (отчёт или датасет) в Power BI
         if sender == self.main_window.dataset_table:
+            link_url = ''
+            link_type = ''
+            link_row = -1
+            if hasattr(sender, 'indexAt'):
+                link_row = sender.indexAt(position).row()
+            if link_row < 0:
+                link_row = sender.currentRow()
+            if link_row >= 0:
+                url_item = sender.item(link_row, 9)
+                if url_item is not None:
+                    link_url = str(url_item.data(Qt.UserRole) or '').strip()
+                type_item = sender.item(link_row, 8)
+                link_type = type_item.text().strip() if type_item is not None else ''
             link_ds = selected_datasets[0] if selected_datasets else None
-            if link_ds is not None and self.main_window.get_dataset_url(link_ds):
-                open_action = QAction("Открыть в Power BI", self.main_window)
+            if not link_url and link_ds is not None:
+                link_url = self.main_window.get_dataset_url(link_ds) or ''
+                if link_ds.get('report_url') or link_ds.get('report_id'):
+                    link_type = 'Отчёт'
+            if link_url:
+                if link_type == 'Датасет':
+                    open_label = "Открыть датасет в Power BI"
+                elif link_type == 'Отчёт':
+                    open_label = "Открыть отчёт в Power BI"
+                else:
+                    open_label = "Открыть в Power BI"
+                open_action = QAction(open_label, self.main_window)
+                open_action.setToolTip(link_url)
                 open_action.triggered.connect(
-                    lambda checked=False, ds=link_ds: self.main_window.open_selected_dataset_link(ds)
+                    lambda checked=False, url=link_url: self.main_window.open_url(url)
                 )
                 menu.addSeparator()
                 menu.addAction(open_action)

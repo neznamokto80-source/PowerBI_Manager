@@ -40,7 +40,10 @@ def format_result_lines(results) -> str:
     for item in normalize_results(results):
         lines.append(f"• {item['name']}: {item['status']}")
         if item['error']:
-            lines.append(f"    Причина: {item['error']}")
+            error_lines = str(item['error']).splitlines()
+            lines.append(f"    Причина: {error_lines[0]}")
+            for extra_line in error_lines[1:]:
+                lines.append(f"      {extra_line}")
         if item['duration_sec'] is not None:
             lines.append(f"    Время работы: {format_duration(item['duration_sec'])}")
     return "\n".join(lines)

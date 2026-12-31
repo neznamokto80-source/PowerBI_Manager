@@ -410,10 +410,10 @@ class UIPanels:
 
         # Таблица датасетов
         self.main.dataset_table = QTableWidget()
-        self.main.dataset_table.setColumnCount(9)
+        self.main.dataset_table.setColumnCount(10)
         self.main.dataset_table.setHorizontalHeaderLabels([
             "", "Название", "Рабочая область", "ID датасета", "Статус",
-            "Обновлено", "Следующее", "Автообновление", "Ссылка"
+            "Обновлено", "Следующее", "Автообновление", "Тип", "Ссылка"
         ])
         # Скрыть столбец ID датасета
         self.main.dataset_table.setColumnHidden(3, True)
@@ -433,8 +433,10 @@ class UIPanels:
         ds_header.setSectionResizeMode(5, QHeaderView.Interactive)
         ds_header.setSectionResizeMode(6, QHeaderView.Interactive)
         ds_header.setSectionResizeMode(7, QHeaderView.Interactive)
+        ds_header.setSectionResizeMode(8, QHeaderView.Fixed)
+        self.main.dataset_table.setColumnWidth(8, 90)
         # Ссылка тоже растягивается: таблица занимает всю ширину без прокрутки
-        ds_header.setSectionResizeMode(8, QHeaderView.Stretch)
+        ds_header.setSectionResizeMode(9, QHeaderView.Stretch)
         for _col, _w in ((2, 130), (4, 100), (5, 140), (6, 130), (7, 120)):
             self.main.dataset_table.setColumnWidth(_col, _w)
         # «Пилюли» статусов в колонке Status
@@ -457,7 +459,7 @@ class UIPanels:
         # Горячие клавиши Ctrl+A (выделить все) / Ctrl+C (копировать в Excel)
         install_table_export(self.main.dataset_table)
         # Курсор-указатель над столбцом «Ссылка»
-        install_link_cursor(self.main.dataset_table, 8)
+        install_link_cursor(self.main.dataset_table, 9)
 
         # Пустое состояние вместо пустой таблицы
         self.main.dataset_empty = EmptyStateWidget()

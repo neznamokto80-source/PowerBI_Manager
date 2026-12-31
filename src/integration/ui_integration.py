@@ -9,6 +9,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from src.core.powerbi_client import PowerBIClient, parse_utc_to_local
 from src.core.refresh_manager import RefreshManager
+from src.utils.report_links import attach_cloud_report_links
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,25 @@ class UIIntegration:
                             logger.warning(f"Ошибка получения датасетов из workspace {ws_id}: {e}")
                             continue
             
+            # Загружаем отчёты рабочих областей, чтобы ссылка вела на отчёт
+            reports_by_workspace = {}
+            workspace_ids = set()
+            for ds in datasets:
+                ws = ds.get('workspace_id') or workspace_id
+                if ws:
+                    workspace_ids.add(ws)
+            for ws_id in workspace_ids:
+                try:
+                    reports_by_workspace[ws_id] = (
+                        self.client.get_reports_in_workspace(ws_id) or []
+                    )
+                except Exception as e:
+                    logger.debug(
+                        "Не удалось получить отчёты облака для workspace %s: %s",
+                        ws_id, e,
+                    )
+                    reports_by_workspace[ws_id] = []
+
             # Обогащаем данные информацией о последнем обновлении и расписании
             enriched_datasets = []
             total = len(datasets)
@@ -193,6 +213,7 @@ class UIIntegration:
                 
                 enriched_datasets.append(enriched)
             
+            attach_cloud_report_links(enriched_datasets, reports_by_workspace)
             logger.debug(f"Получено {len(enriched_datasets)} датасетов")
             return enriched_datasets
             
