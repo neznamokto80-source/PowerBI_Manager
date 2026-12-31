@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Заголовок таблицы с фильтром «Отчёты/Датасеты» в столбце «Тип» (как в Excel).
+Заголовок таблицы с фильтром «Отчёты/Датасеты» в столбце «Тип ▼» (как в Excel).
 """
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QHeaderView, QMenu, QAction, QActionGroup
 
-from ..icons import get_icon
-from ..theme_colors import ThemeColors, get_active_theme
-
 
 class TypeFilterHeader(QHeaderView):
-    """Заголовок таблицы: в столбце «Тип» стрелка и меню фильтра."""
+    """Заголовок таблицы: в столбце «Тип ▼» меню фильтра по клику."""
 
     def __init__(self, parent=None, filter_column=8, current='report',
                  on_change=None):
@@ -35,22 +32,6 @@ class TypeFilterHeader(QHeaderView):
         if kind in ('report', 'dataset'):
             self._current = kind
             self.viewport().update()
-
-    def paintSection(self, painter, rect, logicalIndex):
-        super(TypeFilterHeader, self).paintSection(painter, rect, logicalIndex)
-        if logicalIndex != self._filter_column:
-            return
-        try:
-            color = ThemeColors.get_icon_color(get_active_theme())
-            pm = get_icon('chevron_down', color).pixmap(12, 12)
-            if not pm.isNull():
-                painter.save()
-                x = rect.right() - pm.width() - 6
-                y = rect.top() + (rect.height() - pm.height()) // 2
-                painter.drawPixmap(x, y, pm)
-                painter.restore()
-        except Exception:  # noqa: BLE001
-            pass
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:

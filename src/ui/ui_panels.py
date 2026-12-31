@@ -414,7 +414,7 @@ class UIPanels:
         self.main.dataset_table.setColumnCount(10)
         self.main.dataset_table.setHorizontalHeaderLabels([
             "", "Название", "Рабочая область", "ID датасета", "Статус",
-            "Обновлено", "Следующее", "Автообновление", "Тип", "Ссылка"
+            "Обновлено", "Следующее", "Автообновление", "Тип ▼", "Ссылка"
         ])
         # Скрыть столбец ID датасета
         self.main.dataset_table.setColumnHidden(3, True)
