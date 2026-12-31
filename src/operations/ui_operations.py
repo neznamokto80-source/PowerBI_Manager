@@ -856,8 +856,20 @@ class UIOperations:
 
         # Статус обновления (полный текст — в блоке информации об отчете показываем без обрезания)
         if hasattr(self.main_window, 'pbirs_detail_refresh_status'):
+            from src.utils.refresh_info import (
+                build_status_tooltip, extract_pbirs_refresh_info,
+            )
+            from src.utils.stats_calculator import format_duration
             last_status = report_data.get('LastStatus', 'Не запускался')
-            self.main_window.pbirs_detail_refresh_status.setText(last_status)
+            err_reason, err_duration = extract_pbirs_refresh_info(report_data)
+            status_text = str(last_status)
+            if err_reason:
+                status_text += f"\nПричина: {err_reason}"
+            if err_duration is not None:
+                status_text += f"\nВремя работы: {format_duration(err_duration)}"
+            self.main_window.pbirs_detail_refresh_status.setText(status_text)
+            self.main_window.pbirs_detail_refresh_status.setToolTip(
+                build_status_tooltip(last_status, err_reason, err_duration))
 
         # Последнее обновление
         if hasattr(self.main_window, 'pbirs_detail_last_refresh'):

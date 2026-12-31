@@ -453,6 +453,12 @@ class DataLoadingMethods(BaseOperations):
             status_item = table.item(row, 4)
             if status_item:
                 status_item.setData(PILL_ROLE, ThemeColors.dataset_status_kind(ds))
+                from src.utils.refresh_info import (
+                    build_status_tooltip, extract_cloud_refresh_info,
+                )
+                _refresh_error, _refresh_duration = extract_cloud_refresh_info(ds)
+                status_item.setToolTip(build_status_tooltip(
+                    status, _refresh_error, _refresh_duration))
 
             # Спокойный статус: без сплошной заливки, цветная полоса 4 px слева
             kind = ThemeColors.dataset_row_kind(ds)
@@ -557,15 +563,27 @@ class DataLoadingMethods(BaseOperations):
             end = entry.get('endTimeLocal') or entry.get('endTime') or '—'
             status = entry.get('status', '')
             rtype = entry.get('refreshType', '')
-            duration = entry.get('durationFormatted') or (
-                f"{int(entry.get('durationSeconds', 0))} с"
-                if entry.get('durationSeconds') is not None else '—'
+            from src.utils.refresh_info import (
+                build_status_tooltip, extract_refresh_duration,
+                extract_refresh_error,
             )
+            from src.utils.stats_calculator import format_duration
+            duration_sec = extract_refresh_duration(entry)
+            duration = (format_duration(duration_sec)
+                        if duration_sec is not None else '—')
+            error_reason = extract_refresh_error(entry)
             table.setItem(row, 0, QTableWidgetItem(str(start)))
             table.setItem(row, 1, QTableWidgetItem(str(end)))
-            table.setItem(row, 2, QTableWidgetItem(str(status)))
+            status_item = QTableWidgetItem(str(status))
+            status_item.setToolTip(build_status_tooltip(
+                status, error_reason, duration_sec))
+            table.setItem(row, 2, status_item)
             table.setItem(row, 3, QTableWidgetItem(str(rtype)))
             table.setItem(row, 4, QTableWidgetItem(str(duration)))
+            reason_item = QTableWidgetItem(error_reason)
+            if error_reason:
+                reason_item.setToolTip(error_reason)
+            table.setItem(row, 5, reason_item)
     
     def get_workspace_name(self, workspace_id):
         """Возвращает имя рабочей области по ID."""
@@ -650,9 +668,18 @@ class DataLoadingMethods(BaseOperations):
         )
         
         # Получаем информацию о последнем обновлении
+        from src.utils.refresh_info import (
+            build_status_tooltip, extract_refresh_duration,
+            extract_refresh_error,
+        )
+        from src.utils.stats_calculator import format_duration
         last_refresh_info = dataset.get('last_refresh', {})
         last_refresh_details = 'нет данных'
+        refresh_error = ''
+        refresh_duration = None
         if isinstance(last_refresh_info, dict) and last_refresh_info:
+            refresh_error = extract_refresh_error(last_refresh_info)
+            refresh_duration = extract_refresh_duration(last_refresh_info)
             end_time = last_refresh_info.get('endTime', '')
             refresh_status = last_refresh_info.get('status', '')
             refresh_type = last_refresh_info.get('refreshType', '')
@@ -678,6 +705,10 @@ class DataLoadingMethods(BaseOperations):
                 details_parts.append(f'Статус: {refresh_status}')
             if refresh_type:
                 details_parts.append(f'Тип: {refresh_type}')
+            if refresh_duration is not None:
+                details_parts.append(f'Время работы: {format_duration(refresh_duration)}')
+            if refresh_error:
+                details_parts.append(f'Причина ошибки: {refresh_error}')
             
             if details_parts:
                 last_refresh_details = '; '.join(details_parts)
@@ -687,6 +718,8 @@ class DataLoadingMethods(BaseOperations):
         self.main_window.detail_id.setText(dataset_id)
         self.main_window.detail_workspace.setText(workspace_name)
         self.main_window.detail_refresh_status.setText(status)
+        self.main_window.detail_refresh_status.setToolTip(
+            build_status_tooltip(status, refresh_error, refresh_duration))
         self.main_window.detail_last_refresh.setText(last_refresh)
         self.main_window.detail_next_refresh.setText(next_refresh)
         self.main_window.detail_schedule.setText(schedule_text)

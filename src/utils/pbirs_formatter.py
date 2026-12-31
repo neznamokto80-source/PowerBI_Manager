@@ -439,8 +439,23 @@ def format_report_details(report: Dict[str, Any]) -> str:
             
             lines.append(f"      • {plan_name}")
             lines.append(f"        {schedule_desc}")
+            from src.utils.refresh_info import (
+                extract_refresh_duration, extract_refresh_error,
+                latest_plan_history,
+            )
+            from src.utils.stats_calculator import format_duration
+            plan_history = latest_plan_history(plan)
+            plan_error = (extract_refresh_error(plan)
+                          or extract_refresh_error(plan_history))
+            plan_duration = extract_refresh_duration(plan)
+            if plan_duration is None:
+                plan_duration = extract_refresh_duration(plan_history)
             lines.append(f"        Последний запуск: {last_run}")
             lines.append(f"        Статус: {last_status}")
+            if plan_error:
+                lines.append(f"        Причина: {plan_error}")
+            if plan_duration is not None:
+                lines.append(f"        Время работы: {format_duration(plan_duration)}")
             lines.append(f"        Следующий запуск: {next_run}")
     else:
         lines.append("\n   🔄 Расписания обновления: отсутствуют")

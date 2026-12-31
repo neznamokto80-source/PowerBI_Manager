@@ -161,9 +161,18 @@ class DatasetDetailsDialog(QDialog):
         )
 
         # Получаем информацию о последнем обновлении
+        from src.utils.refresh_info import (
+            build_status_tooltip, extract_refresh_duration,
+            extract_refresh_error,
+        )
+        from src.utils.stats_calculator import format_duration
         last_refresh_info = dataset.get('last_refresh', {})
         last_refresh_details = 'нет данных'
+        refresh_error = ''
+        refresh_duration = None
         if isinstance(last_refresh_info, dict) and last_refresh_info:
+            refresh_error = extract_refresh_error(last_refresh_info)
+            refresh_duration = extract_refresh_duration(last_refresh_info)
             end_time = last_refresh_info.get('endTime', '')
             refresh_status = last_refresh_info.get('status', '')
             refresh_type = last_refresh_info.get('refreshType', '')
@@ -184,6 +193,10 @@ class DatasetDetailsDialog(QDialog):
                 details_parts.append(f'Статус: {refresh_status}')
             if refresh_type:
                 details_parts.append(f'Тип: {refresh_type}')
+            if refresh_duration is not None:
+                details_parts.append(f'Время работы: {format_duration(refresh_duration)}')
+            if refresh_error:
+                details_parts.append(f'Причина ошибки: {refresh_error}')
             
             if details_parts:
                 last_refresh_details = '; '.join(details_parts)
@@ -192,6 +205,8 @@ class DatasetDetailsDialog(QDialog):
         self.detail_id.setText(dataset_id)
         self.detail_workspace.setText(workspace_name)
         self.detail_refresh_status.setText(status)
+        self.detail_refresh_status.setToolTip(
+            build_status_tooltip(status, refresh_error, refresh_duration))
         self.detail_last_refresh.setText(last_refresh)
         self.detail_next_refresh.setText(next_refresh)
         self.detail_schedule.setText(schedule_text)

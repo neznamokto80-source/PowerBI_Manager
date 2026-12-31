@@ -21,7 +21,8 @@ class LocalHistoryDialogTest(unittest.TestCase):
         self.history.add('service', 'Sales Daily', 'Completed',
                          duration_sec=5.0, finished_at='2026-01-10 10:00:00')
         self.history.add('server', 'Finance', 'Failed',
-                         finished_at='2026-01-20 10:00:00')
+                         finished_at='2026-01-20 10:00:00',
+                         error_reason='Таймаут источника')
 
     def tearDown(self):
         self.history.close()
@@ -43,6 +44,10 @@ class LocalHistoryDialogTest(unittest.TestCase):
         dialog.reload()
         self.assertEqual(dialog.table.rowCount(), 1)
         self.assertEqual(dialog.table.item(0, 2).text(), 'Finance')
+
+        self.assertEqual(dialog.table.item(0, 5).text(), 'Таймаут источника')
+        status_tip = dialog.table.item(0, 3).toolTip()
+        self.assertIn('Причина: Таймаут источника', status_tip)
 
         dialog.status_edit.setText('')
         dialog.date_from_cb.setChecked(True)

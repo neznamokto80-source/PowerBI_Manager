@@ -26,6 +26,20 @@ class RefreshHistoryTest(unittest.TestCase):
         self.assertEqual(rows[0]['status'], 'Failed')
         self.assertEqual(rows[1]['mode'], 'service')
         self.assertEqual(rows[1]['duration_sec'], 12.5)
+        self.assertEqual(rows[1]['error_reason'], '')
+
+    def test_error_reason_saved_and_exported(self):
+        self.history.add('service', 'Dataset A', 'Failed', duration_sec=4.0,
+                         error_reason='Таймаут источника')
+        rows = self.history.recent()
+        self.assertEqual(rows[0]['error_reason'], 'Таймаут источника')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'history.csv')
+            self.history.export_csv(path)
+            with open(path, 'r', encoding='utf-8-sig', newline='') as handle:
+                csv_rows = list(csv.reader(handle, delimiter=';'))
+        self.assertEqual(csv_rows[0][5], 'Причина')
+        self.assertEqual(csv_rows[1][5], 'Таймаут источника')
 
     def test_query_filters(self):
         self.history.add('service', 'Sales Daily', 'Completed',

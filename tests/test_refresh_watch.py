@@ -62,7 +62,10 @@ class RefreshWatchTest(unittest.TestCase):
         self.window.start_refresh_watch([{'id': 'a', 'name': 'A'}, {'id': 'b', 'name': 'B'}])
         self.window.check_refresh_watch()
         self.assertEqual([i['id'] for i in self.window._refresh_watch_items], ['a'])
-        self.assertEqual(self.window._refresh_watch_completed, [('B', 'Completed')])
+        completed = self.window._refresh_watch_completed
+        self.assertEqual(len(completed), 1)
+        self.assertEqual(completed[0]['name'], 'B')
+        self.assertEqual(completed[0]['status'], 'Completed')
         self.assertIsNone(self.window._refresh_result_dialog)
 
         self.window.datasets[0]['status'] = 'Completed'
@@ -75,6 +78,35 @@ class RefreshWatchTest(unittest.TestCase):
         rows = self.window._refresh_history.recent()
         self.assertEqual([r['name'] for r in rows], ['A', 'B'])
         self.assertTrue(all(r['status'] == 'Completed' for r in rows))
+
+    def test_failed_reason_and_duration_in_popup_and_history(self):
+        error_json = (
+            '{"code":"ModelRefreshFailed",'
+            '"message":"Соединение с источником потеряно"}'
+        )
+        self.window.datasets = [{
+            'id': 'a', 'status': 'Failed',
+            'last_refresh': {
+                'status': 'Failed',
+                'startTime': '2026-01-10T10:00:00Z',
+                'endTime': '2026-01-10T10:01:05Z',
+                'serviceExceptionJson': error_json,
+            },
+        }]
+        self.window.start_refresh_watch([{'id': 'a', 'name': 'A'}])
+        self.window.check_refresh_watch()
+        dialog = self.window._refresh_result_dialog
+        self.assertIsNotNone(dialog)
+        text = dialog.plain_text()
+        self.assertIn('Failed', text)
+        self.assertIn('Соединение с источником потеряно', text)
+        self.assertIn('Время работы: 1 мин 5 с', text)
+        self.assertIn('Соединение с источником потеряно', dialog.body_label.toolTip())
+        rows = self.window._refresh_history.recent()
+        self.assertEqual(len(rows), 1)
+        self.assertIn('Соединение с источником потеряно', rows[0]['error_reason'])
+        self.assertEqual(rows[0]['status'], 'Failed')
+        self.assertEqual(rows[0]['duration_sec'], 65.0)
 
     def test_popup_disabled_no_dialog(self):
         self.window.refresh_result_popup_enabled = False

@@ -964,9 +964,10 @@ class UIPanels:
         layout.addLayout(header_layout)
         
         self.main.history_table = QTableWidget()
-        self.main.history_table.setColumnCount(5)
+        self.main.history_table.setColumnCount(6)
         self.main.history_table.setHorizontalHeaderLabels([
-            "Время начала", "Время окончания", "Статус", "Тип", "Длительность"
+            "Время начала", "Время окончания", "Статус", "Тип", "Длительность",
+            "Причина"
         ])
         self.main.history_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.main.history_table.setAlternatingRowColors(True)

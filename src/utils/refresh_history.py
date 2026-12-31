@@ -27,11 +27,14 @@ CREATE TABLE IF NOT EXISTS refresh_results (
     mode TEXT NOT NULL,
     name TEXT NOT NULL,
     status TEXT NOT NULL,
-    duration_sec REAL
+    duration_sec REAL,
+    error_reason TEXT
 )
 """
 
-_CSV_HEADERS = ['Завершено', 'Режим', 'Имя', 'Статус', 'Длительность, с']
+_CSV_HEADERS = [
+    'Завершено', 'Режим', 'Имя', 'Статус', 'Длительность, с', 'Причина',
+]
 
 
 def _date_bound(value, end: bool) -> str:
@@ -58,17 +61,32 @@ class RefreshHistory:
                 os.makedirs(directory, exist_ok=True)
         self._conn = sqlite3.connect(self.db_path)
         self._conn.execute(_SCHEMA)
+        self._ensure_columns()
         self._conn.commit()
+
+    def _ensure_columns(self) -> None:
+        """Добавляет новые колонки в старую базу."""
+        columns = {
+            row[1] for row in
+            self._conn.execute('PRAGMA table_info(refresh_results)').fetchall()
+        }
+        if 'error_reason' not in columns:
+            self._conn.execute(
+                'ALTER TABLE refresh_results ADD COLUMN error_reason TEXT'
+            )
 
     def add(self, mode: str, name: str, status: str,
             duration_sec: Optional[float] = None,
-            finished_at: Optional[str] = None) -> None:
+            finished_at: Optional[str] = None,
+            error_reason: Optional[str] = None) -> None:
         """Добавляет запись о завершённом обновлении."""
         finished_at = finished_at or datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         self._conn.execute(
             "INSERT INTO refresh_results "
-            "(finished_at, mode, name, status, duration_sec) VALUES (?, ?, ?, ?, ?)",
-            (finished_at, mode, str(name), str(status), duration_sec),
+            "(finished_at, mode, name, status, duration_sec, error_reason) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (finished_at, mode, str(name), str(status), duration_sec,
+             str(error_reason or '')),
         )
         self._conn.commit()
 
@@ -79,7 +97,7 @@ class RefreshHistory:
     def query(self, date_from=None, date_to=None, name: str = '',
               status: str = '', limit: int = 500) -> List[Dict[str, Any]]:
         """Возвращает записи с фильтром по датам, имени и статусу."""
-        sql = ("SELECT finished_at, mode, name, status, duration_sec "
+        sql = ("SELECT finished_at, mode, name, status, duration_sec, error_reason "
                "FROM refresh_results WHERE 1=1")
         params: List[Any] = []
         if date_from:
@@ -104,6 +122,7 @@ class RefreshHistory:
                 'name': row[2],
                 'status': row[3],
                 'duration_sec': row[4],
+                'error_reason': row[5] or '',
             }
             for row in cursor.fetchall()
         ]
@@ -139,6 +158,7 @@ class RefreshHistory:
                 row.get('name', ''),
                 row.get('status', ''),
                 '' if duration is None else round(float(duration), 1),
+                row.get('error_reason', ''),
             ])
         return result
 

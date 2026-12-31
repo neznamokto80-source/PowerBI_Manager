@@ -15,7 +15,9 @@ from PyQt5.QtWidgets import (
 from src.ui.table_export import install_table_export
 from src.utils.refresh_history import RefreshHistory
 
-_HEADERS = ["Завершено", "Режим", "Имя", "Статус", "Длительность, с"]
+_HEADERS = [
+    "Завершено", "Режим", "Имя", "Статус", "Длительность, с", "Причина",
+]
 
 
 class LocalHistoryDialog(QDialog):
@@ -121,17 +123,27 @@ class LocalHistoryDialog(QDialog):
         """Перечитывает историю с учётом фильтров."""
         self._rows = self.history.query(limit=5000, **self._filters())
         self.table.setRowCount(len(self._rows))
+        from src.utils.refresh_info import build_status_tooltip
         for row, entry in enumerate(self._rows):
             duration = entry.get('duration_sec')
+            error_reason = entry.get('error_reason', '') or ''
+            saved_status = entry.get('status', '')
             values = [
                 entry.get('finished_at', ''),
                 entry.get('mode', ''),
                 entry.get('name', ''),
-                entry.get('status', ''),
+                saved_status,
                 '' if duration is None else round(float(duration), 1),
+                error_reason,
             ]
             for col, value in enumerate(values):
-                self.table.setItem(row, col, QTableWidgetItem(str(value)))
+                item = QTableWidgetItem(str(value))
+                if col == 3:
+                    item.setToolTip(build_status_tooltip(
+                        saved_status, error_reason, duration))
+                elif col == 5 and error_reason:
+                    item.setToolTip(error_reason)
+                self.table.setItem(row, col, item)
         self.count_label.setText(
             f"Записей: {len(self._rows)} (всего в истории: {self.history.count()})"
         )

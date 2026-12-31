@@ -11,7 +11,10 @@ from datetime import datetime
 from PyQt5.QtCore import QTimer
 
 from src.core.settings_manager import SettingsManager
-from src.utils.notifier import send_summary, send_telegram, send_email
+from src.utils.notifier import (
+    build_error_notification, collect_failed_details, send_email, send_summary,
+    send_telegram,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,23 +79,29 @@ class NotifyOperations:
         notify = settings.section('notify')
         if not notify.get('send_on_errors'):
             return
-        from src.utils.stats_calculator import calc_refresh_state
         mode = 'server' if getattr(self.app, 'current_mode', '') == 'server' else 'service'
-        stats = calc_refresh_state(items, mode)
-        errors = stats.get('errors', [])
-        if not errors:
+        details = collect_failed_details(items, mode)
+        if not details:
             return
-        new_errors = [e for e in errors if e not in self._notified_error_keys]
-        if not new_errors:
+        new_details = [
+            d for d in details if d.get('name') not in self._notified_error_keys
+        ]
+        if not new_details:
             return
-        self._notified_error_keys.update(new_errors)
-        lines = ["⚠ Новые ошибки обновления:"]
-        for name in new_errors[:20]:
-            lines.append(f"• {name}")
-        text = '\n'.join(lines)
+        self._notified_error_keys.update(d.get('name') for d in new_details)
+        plain = build_error_notification(items, mode, html_mode=False, details=new_details)
+        html_text = build_error_notification(items, mode, html_mode=True, details=new_details)
         tg = settings.section('telegram')
         em = settings.section('email')
         if tg.get('enabled') and tg.get('bot_token') and tg.get('chat_id'):
-            send_telegram(tg.get('bot_token'), tg.get('chat_id'), text)
+            send_telegram(
+                tg.get('bot_token'), tg.get('chat_id'), html_text,
+                tg.get('parse_mode', 'HTML'),
+            )
         if em.get('enabled') and em.get('smtp_host') and em.get('to'):
-            send_email(em, f"{em.get('subject_prefix', '[Power BI Monitor]')} Ошибки обновления", text)
+            send_email(
+                em,
+                f"{em.get('subject_prefix', '[Power BI Monitor]')} Ошибки обновления",
+                plain,
+                html_text.replace('\n', '<br>'),
+            )

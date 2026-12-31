@@ -4,12 +4,46 @@
 Неблокирующее окно «Результаты обновления».
 
 Окно не модальное: пользователь может продолжать работу.
+Для каждого объекта показываются статус, причина ошибки и время работы.
 """
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout, QHBoxLayout
 
 from src.utils.stats_calculator import format_duration
+
+
+def normalize_results(results):
+    """Приводит результаты к словарям: name, status, error, duration_sec."""
+    normalized = []
+    for item in results or []:
+        if isinstance(item, dict):
+            normalized.append({
+                'name': str(item.get('name', '')),
+                'status': str(item.get('status', '')),
+                'error': str(item.get('error') or ''),
+                'duration_sec': item.get('duration_sec'),
+            })
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            normalized.append({
+                'name': str(item[0]),
+                'status': str(item[1]),
+                'error': '',
+                'duration_sec': None,
+            })
+    return normalized
+
+
+def format_result_lines(results) -> str:
+    """Строки результата: статус, причина ошибки, время работы."""
+    lines = []
+    for item in normalize_results(results):
+        lines.append(f"• {item['name']}: {item['status']}")
+        if item['error']:
+            lines.append(f"    Причина: {item['error']}")
+        if item['duration_sec'] is not None:
+            lines.append(f"    Время работы: {format_duration(item['duration_sec'])}")
+    return "\n".join(lines)
 
 
 class RefreshResultDialog(QDialog):
@@ -35,10 +69,11 @@ class RefreshResultDialog(QDialog):
             duration.setObjectName("subtitle")
             layout.addWidget(duration)
 
-        body = QLabel("\n".join(f"• {name}: {status}" for name, status in results))
-        body.setWordWrap(True)
-        body.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(body)
+        self.body_label = QLabel(format_result_lines(results))
+        self.body_label.setWordWrap(True)
+        self.body_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.body_label.setToolTip(self.body_label.text())
+        layout.addWidget(self.body_label)
 
         buttons = QHBoxLayout()
         buttons.addStretch()
@@ -47,3 +82,7 @@ class RefreshResultDialog(QDialog):
         close_btn.clicked.connect(self.close)
         buttons.addWidget(close_btn)
         layout.addLayout(buttons)
+
+    def plain_text(self) -> str:
+        """Текст результата для проверок и копирования."""
+        return self.body_label.text()

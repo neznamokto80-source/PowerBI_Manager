@@ -139,8 +139,12 @@ class PBIRSTablesMixin:
             if not last_run_time and report.get('RefreshPlansList'):
                 last_status = 'Новое расписание обновления'
             
+            from src.utils.refresh_info import (
+                build_status_tooltip, extract_pbirs_refresh_info,
+            )
             status_item = QTableWidgetItem(last_status)
-            status_item.setToolTip(f"{last_status}")
+            _err, _dur = extract_pbirs_refresh_info(report)
+            status_item.setToolTip(build_status_tooltip(last_status, _err, _dur))
             table.setItem(row, 6, status_item)
             
             # Колонка 7: Последнее обновление (полный формат)
@@ -420,7 +424,13 @@ class PBIRSTablesMixin:
             
             # Последний статус
             last_status = report.get('LastStatusDisplay', '')
-            table.setItem(row, 6, QTableWidgetItem(last_status))
+            from src.utils.refresh_info import (
+                build_status_tooltip, extract_pbirs_refresh_info,
+            )
+            _status_item = QTableWidgetItem(last_status)
+            _err, _dur = extract_pbirs_refresh_info(report)
+            _status_item.setToolTip(build_status_tooltip(last_status, _err, _dur))
+            table.setItem(row, 6, _status_item)
             
             # Последнее обновление
             last_refresh = report.get('LastRefreshDisplay', '')

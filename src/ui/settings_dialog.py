@@ -377,6 +377,15 @@ class SettingsDialog(QDialog):
         self._notify_finish = QCheckBox("Отправлять сводку при остановке мониторинга")
         layout.addWidget(self._notify_finish)
 
+        self._notify_all_statuses = QCheckBox(
+            "Добавлять в сводку статусы всех объектов"
+        )
+        self._notify_all_statuses.setToolTip(
+            "В сводку добавится список всех объектов: статус, время обновления, "
+            "время работы. Сбои с причиной ошибки попадают в сводку всегда."
+        )
+        layout.addWidget(self._notify_all_statuses)
+
         daily_row = QHBoxLayout()
         self._daily_enabled = QCheckBox("Ежедневная сводка в")
         self._daily_time = QTimeEdit()
@@ -463,6 +472,9 @@ class SettingsDialog(QDialog):
         self._notify_channel.setCurrentIndex(idx if idx >= 0 else 0)
         self._notify_errors.setChecked(bool(notify.get('send_on_errors', True)))
         self._notify_finish.setChecked(bool(notify.get('send_on_finish_monitoring', True)))
+        self._notify_all_statuses.setChecked(
+            bool(notify.get('include_all_statuses', False))
+        )
         self._daily_enabled.setChecked(bool(notify.get('auto_enabled', False)))
         daily_time = QTime.fromString(notify.get('daily_time', '09:00') or '09:00', 'HH:mm')
         if daily_time.isValid():
@@ -470,7 +482,10 @@ class SettingsDialog(QDialog):
 
         if self.main_window is not None:
             try:
-                self._preview.setPlainText(build_daily_summary(self.main_window))
+                self._preview.setPlainText(build_daily_summary(
+                    self.main_window,
+                    include_all_statuses=self._notify_all_statuses.isChecked(),
+                ))
             except Exception:
                 self._preview.setPlainText("Нет данных для сводки.")
 
@@ -501,6 +516,7 @@ class SettingsDialog(QDialog):
                 'daily_time': self._daily_time.time().toString('HH:mm'),
                 'send_on_finish_monitoring': self._notify_finish.isChecked(),
                 'send_on_errors': self._notify_errors.isChecked(),
+                'include_all_statuses': self._notify_all_statuses.isChecked(),
             },
         }
 

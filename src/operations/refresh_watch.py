@@ -11,7 +11,9 @@ import time
 from PyQt5.QtWidgets import QMessageBox
 
 from src.core import constants
-from src.ui.widgets.refresh_result_dialog import RefreshResultDialog
+from src.ui.widgets.refresh_result_dialog import (
+    RefreshResultDialog, format_result_lines,
+)
 from src.utils.refresh_history import RefreshHistory
 from src.utils.stats_calculator import is_failed_status
 
@@ -105,12 +107,38 @@ class RefreshWatchMixin:
             if self._is_refresh_pending(status):
                 remaining.append(item)
             else:
-                self._refresh_watch_completed.append(
-                    (item['name'], status or 'Завершено')
-                )
+                error_reason, duration_sec = self._refresh_result_info(item['id'])
+                self._refresh_watch_completed.append({
+                    'id': item['id'],
+                    'name': item['name'],
+                    'status': status or 'Завершено',
+                    'error': error_reason,
+                    'duration_sec': duration_sec,
+                })
         self._refresh_watch_items = remaining
         if not remaining:
             self._finish_refresh_watch()
+
+    def _refresh_result_info(self, item_id):
+        """Причина ошибки и время работы объекта после завершения обновления."""
+        error_reason = ''
+        duration_sec = None
+        try:
+            if getattr(self, 'current_mode', '') == 'server':
+                from src.utils.refresh_info import extract_pbirs_refresh_info
+                for report in getattr(self, 'pbirs_reports', []) or []:
+                    if report.get('Id') == item_id or report.get('id') == item_id:
+                        error_reason, duration_sec = extract_pbirs_refresh_info(report)
+                        break
+            else:
+                from src.utils.refresh_info import extract_cloud_refresh_info
+                for dataset in getattr(self, 'datasets', []) or []:
+                    if dataset.get('id') == item_id:
+                        error_reason, duration_sec = extract_cloud_refresh_info(dataset)
+                        break
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Не удалось получить детали результата: %s", exc)
+        return error_reason, duration_sec
 
     def cancel_refresh_watch(self):
         """Сбрасывает наблюдение без показа окна результата."""
@@ -131,15 +159,25 @@ class RefreshWatchMixin:
         auto_started = self._refresh_watch_auto_started
         self.cancel_refresh_watch()
 
-        for name, status in results:
+        for result in results:
+            item_duration = result.get('duration_sec')
+            if item_duration is None:
+                item_duration = duration
             try:
                 if self._refresh_history is not None:
-                    self._refresh_history.add(mode, name, status, duration_sec=duration)
+                    self._refresh_history.add(
+                        mode, result['name'], result['status'],
+                        duration_sec=item_duration,
+                        error_reason=result.get('error', ''),
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Не удалось записать историю обновления: %s", exc)
 
         if results:
-            failed = sum(1 for _n, st in results if is_failed_status(st))
+            failed = sum(
+                1 for result in results
+                if is_failed_status(result.get('status'))
+            )
             summary = f"Обновление завершено: {len(results)}"
             if failed:
                 summary += f", с ошибками: {failed}"
@@ -165,7 +203,7 @@ class RefreshWatchMixin:
             dialog.raise_()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Не удалось открыть окно результата: %s", exc)
-            lines = [f"• {name}: {status}" for name, status in results]
+            lines = format_result_lines(results).splitlines()
             QMessageBox.information(
                 self, "Обновление завершено", "Результаты обновления:\n" + "\n".join(lines)
             )

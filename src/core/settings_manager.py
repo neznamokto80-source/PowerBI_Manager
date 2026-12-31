@@ -73,6 +73,7 @@ DEFAULT_SETTINGS = {
         "daily_time": "09:00",
         "send_on_finish_monitoring": True,
         "send_on_errors": True,
+        "include_all_statuses": False,
     },
 }
 
