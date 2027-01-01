@@ -493,8 +493,23 @@ QTableCornerButton::section {
     border: none;
     border-bottom: 1px solid $table_border;
 }
-QTreeView::branch {
-    background-color: transparent;
+QTreeView::indicator, QTreeWidget::indicator {
+    width: 14px;
+    height: 14px;
+    background-color: $checkbox_bg;
+    border: 1px solid $checkbox_border;
+    border-radius: 3px;
+}
+QTreeView::indicator:hover, QTreeWidget::indicator:hover {
+    border: 1px solid $accent;
+}
+QTreeView::indicator:checked, QTreeWidget::indicator:checked {
+    background-color: $checkbox_checked_bg;
+    border: 1px solid $checkbox_checked_border;
+}
+QTreeView::indicator:disabled, QTreeWidget::indicator:disabled {
+    background-color: $disabled_bg;
+    border: 1px solid $disabled_border;
 }
 QListWidget::item, QListView::item {
     padding: 4px 6px;

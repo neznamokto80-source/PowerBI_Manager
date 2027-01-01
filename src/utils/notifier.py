@@ -251,6 +251,69 @@ def send_email(config: Dict, subject: str, body_text: str, body_html: Optional[s
         return False, str(e)
 
 
+def send_event_message(settings, subject: str, plain: str, html_text: str,
+                       log=None) -> Dict[str, Tuple[bool, str]]:
+    """Отправляет событийное сообщение в выбранные каналы (Telegram/Email)."""
+    tg = settings.section('telegram')
+    em = settings.section('email')
+    notify = settings.section('notify')
+    results: Dict[str, Tuple[bool, str]] = {}
+    for ch in _target_channels(notify):
+        if ch == 'telegram':
+            if not tg.get('enabled'):
+                results['telegram'] = (False, 'рассылка в Telegram отключена')
+                continue
+            if not tg.get('bot_token') or not tg.get('chat_id'):
+                results['telegram'] = (False, 'не заданы токен бота или Chat ID')
+                continue
+            results['telegram'] = send_telegram(
+                tg.get('bot_token', ''), tg.get('chat_id', ''), html_text,
+                tg.get('parse_mode', 'HTML')
+            )
+        elif ch == 'email':
+            if not em.get('enabled'):
+                results['email'] = (False, 'рассылка на Email отключена')
+                continue
+            if not em.get('smtp_host') or not em.get('to'):
+                results['email'] = (False, 'не заданы SMTP-сервер или получатель')
+                continue
+            prefix = em.get('subject_prefix', '[Power BI Monitor]')
+            results['email'] = send_email(
+                em, f"{prefix} {subject}", plain,
+                html_text.replace('\n', '<br>')
+            )
+        ok, msg = results.get(ch, (False, ''))
+        if log:
+            mark = '✓' if ok else '✗'
+            log(f"{mark} Уведомление «{subject}» ({ch}): {msg}")
+    return results
+
+
+def build_success_notification(details, html_mode: bool = False) -> str:
+    """Строит текст уведомления об успешном завершении обновления."""
+    if not details:
+        return ''
+    def esc(text):
+        return html_lib.escape(str(text)) if html_mode else str(text)
+    title = '✓ Обновление завершено:'
+    head = f"<b>{html_lib.escape(title)}</b>" if html_mode else title
+    lines = [head]
+    for detail in details:
+        name = esc(detail.get('name', ''))
+        last_run = str(detail.get('last_run') or '').strip()
+        duration = detail.get('duration_sec')
+        parts = []
+        if last_run:
+            parts.append(f"время: {esc(last_run)}")
+        if duration is not None:
+            parts.append(f"длительность: {esc(format_duration(duration))}")
+        if html_mode:
+            lines.append(f"• <b>{name}</b>" + (f" — {', '.join(parts)}" if parts else ''))
+        else:
+            lines.append(f"• {name}" + (f" — {', '.join(parts)}" if parts else ''))
+    return '\n'.join(lines)
+
+
 def send_summary(app, channels=None) -> Dict[str, Tuple[bool, str]]:
     """Отправляет сводку в настроенные каналы. Возвращает результат по каналам."""
     settings = SettingsManager()

@@ -40,10 +40,15 @@ def get_mock_workspaces() -> List[str]:
 # ========== Демо-датасеты ==========
 
 def get_demo_datasets(workspace: str = "DefaultWorkspace") -> List[Dict[str, Any]]:
-    """
-    Возвращает фиксированные демо-датасеты для скриншотов.
-    Соответствует данным из data_provider._generate_demo_datasets.
-    """
+    """Возвращает демо-датасеты облака (генератор тестовых данных)."""
+    if workspace != "DefaultWorkspace":
+        return []
+    from src.test_data.generator import generate_demo_datasets
+    return generate_demo_datasets()
+
+
+def _legacy_demo_datasets(workspace: str = "DefaultWorkspace") -> List[Dict[str, Any]]:
+    """Архивные простые демо-датасеты (не используются)."""
     if workspace != "DefaultWorkspace":
         return []
     

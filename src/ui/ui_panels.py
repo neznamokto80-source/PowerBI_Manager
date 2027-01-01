@@ -79,6 +79,9 @@ class UIPanels:
         
         self.main.workspace_combo = WorkspaceTree()
         self.main.workspace_combo.currentIndexChanged.connect(self.main.on_workspace_selected)
+        self.main.workspace_combo.addFolderRequested.connect(self.main.on_workspace_add_folder)
+        self.main.workspace_combo.renameFolderRequested.connect(self.main.on_workspace_rename_folder)
+        self.main.workspace_combo.deleteFolderRequested.connect(self.main.on_workspace_delete_folder)
         workspace_layout.addWidget(self.main.workspace_combo)
         
         refresh_workspaces_btn = create_button(
@@ -175,13 +178,13 @@ class UIPanels:
         marks_layout = QHBoxLayout()
         marks_layout.setSpacing(6)
         mark_visible_btn = create_button(
-            "Отметить",
+            "Отметить все",
             tooltip="Отметить все строки, показанные в таблице",
             callback=self.main.mark_visible_rows,
             icon=self._icon('check'),
         )
         clear_marks_btn = create_button(
-            "Снять",
+            "Снять все",
             tooltip="Снять все отметки",
             callback=self.main.clear_marks,
         )

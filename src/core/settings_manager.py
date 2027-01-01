@@ -73,7 +73,16 @@ DEFAULT_SETTINGS = {
         "daily_time": "09:00",
         "send_on_finish_monitoring": True,
         "send_on_errors": True,
+        "send_on_refresh": True,
         "include_all_statuses": False,
+        "schedule_enabled": False,
+        "schedule": {
+            "freq": "daily",
+            "interval": 1,
+            "time": "09:00",
+            "days": [0, 1, 2, 3, 4],
+            "day_of_month": 1,
+        },
     },
 }
 

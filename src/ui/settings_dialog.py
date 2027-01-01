@@ -20,6 +20,9 @@ from src.ui.telegram_bot_wizard import TelegramBotWizard
 from src.utils.telegram_client import TelegramClient
 from src.utils.mailer import EmailSender
 from src.utils.notifier import build_daily_summary
+from src.operations.notify_operations import (
+    WEEKDAY_NAMES, describe_schedule, normalize_schedule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +31,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None, settings_manager=None, main_window=None):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
-        self.resize(620, 560)
+        self.resize(680, 720)
         self.settings = settings_manager or SettingsManager()
         self.main_window = main_window
 
@@ -153,6 +156,13 @@ class SettingsDialog(QDialog):
         tab = QWidget()
         layout = QVBoxLayout(tab)
 
+        tg_hint = QLabel(
+            "Канал для уведомлений и сводок. Включите рассылку здесь, затем "
+            "на вкладке «Рассылки» выберите события и расписание отправки."
+        )
+        tg_hint.setWordWrap(True)
+        layout.addWidget(tg_hint)
+
         self._tg_enabled = QCheckBox("Включить рассылку в Telegram")
         layout.addWidget(self._tg_enabled)
 
@@ -257,6 +267,13 @@ class SettingsDialog(QDialog):
     def _create_email_tab(self):
         tab = QWidget()
         layout = QVBoxLayout(tab)
+
+        em_hint = QLabel(
+            "Канал для уведомлений и сводок. Включите рассылку здесь, затем "
+            "на вкладке «Рассылки» выберите события и расписание отправки."
+        )
+        em_hint.setWordWrap(True)
+        layout.addWidget(em_hint)
 
         self._em_enabled = QCheckBox("Включить рассылку на Email")
         layout.addWidget(self._em_enabled)
@@ -363,20 +380,30 @@ class SettingsDialog(QDialog):
         tab = QWidget()
         layout = QVBoxLayout(tab)
 
+        hint = QLabel(
+            "Здесь настраивается, КУДА и КОГДА отправлять сообщения. "
+            "Telegram и Email включаются на своих вкладках (галочка «Включить рассылку»). "
+            "Выберите канал доставки, события и расписание."
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
         form = QFormLayout()
         self._notify_channel = QComboBox()
         self._notify_channel.addItem("Telegram", "telegram")
         self._notify_channel.addItem("Email", "email")
         self._notify_channel.addItem("Telegram и Email", "both")
-        form.addRow("Канал:", self._notify_channel)
+        form.addRow("Куда отправлять:", self._notify_channel)
         layout.addLayout(form)
 
-        self._notify_errors = QCheckBox("Отправлять уведомление при появлении ошибок")
-        layout.addWidget(self._notify_errors)
-
-        self._notify_finish = QCheckBox("Отправлять сводку при остановке мониторинга")
-        layout.addWidget(self._notify_finish)
-
+        events_group = QGroupBox("События (сообщение отправляется сразу)")
+        events_layout = QVBoxLayout(events_group)
+        self._notify_errors = QCheckBox("Сбой обновления (ошибка обновления датасета или отчёта)")
+        events_layout.addWidget(self._notify_errors)
+        self._notify_refresh = QCheckBox("Обновление завершено (успешное обновление)")
+        events_layout.addWidget(self._notify_refresh)
+        self._notify_finish = QCheckBox("Остановка мониторинга (итоговая сводка)")
+        events_layout.addWidget(self._notify_finish)
         self._notify_all_statuses = QCheckBox(
             "Добавлять в сводку статусы всех объектов"
         )
@@ -384,16 +411,70 @@ class SettingsDialog(QDialog):
             "В сводку добавится список всех объектов: статус, время обновления, "
             "время работы. Сбои с причиной ошибки попадают в сводку всегда."
         )
-        layout.addWidget(self._notify_all_statuses)
+        events_layout.addWidget(self._notify_all_statuses)
+        layout.addWidget(events_group)
 
-        daily_row = QHBoxLayout()
-        self._daily_enabled = QCheckBox("Ежедневная сводка в")
-        self._daily_time = QTimeEdit()
-        self._daily_time.setDisplayFormat("HH:mm")
-        daily_row.addWidget(self._daily_enabled)
-        daily_row.addWidget(self._daily_time)
-        daily_row.addStretch()
-        layout.addLayout(daily_row)
+        sched_group = QGroupBox("Периодическая отправка сводки (расписание)")
+        sched_layout = QVBoxLayout(sched_group)
+        self._sched_enabled = QCheckBox("Включить периодическую отправку")
+        sched_layout.addWidget(self._sched_enabled)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Периодичность:"))
+        self._sched_freq = QComboBox()
+        self._sched_freq.addItem("Каждые N минут", "minutes")
+        self._sched_freq.addItem("Каждые N часов", "hours")
+        self._sched_freq.addItem("Ежедневно", "daily")
+        self._sched_freq.addItem("Еженедельно", "weekly")
+        self._sched_freq.addItem("Ежемесячно", "monthly")
+        row.addWidget(self._sched_freq)
+        self._sched_interval_label = QLabel("N:")
+        row.addWidget(self._sched_interval_label)
+        self._sched_interval = QSpinBox()
+        self._sched_interval.setRange(1, 1440)
+        self._sched_interval.setValue(1)
+        row.addWidget(self._sched_interval)
+        self._sched_time_label = QLabel("Время:")
+        row.addWidget(self._sched_time_label)
+        self._sched_time = QTimeEdit()
+        self._sched_time.setDisplayFormat("HH:mm")
+        row.addWidget(self._sched_time)
+        row.addStretch()
+        sched_layout.addLayout(row)
+
+        self._sched_days_widget = QWidget()
+        days_layout = QHBoxLayout(self._sched_days_widget)
+        days_layout.setContentsMargins(0, 0, 0, 0)
+        days_layout.addWidget(QLabel("Дни недели:"))
+        self._sched_day_checks = {}
+        for i, name in enumerate(WEEKDAY_NAMES):
+            cb = QCheckBox(name)
+            self._sched_day_checks[i] = cb
+            days_layout.addWidget(cb)
+        days_layout.addStretch()
+        sched_layout.addWidget(self._sched_days_widget)
+
+        self._sched_dom_widget = QWidget()
+        dom_layout = QHBoxLayout(self._sched_dom_widget)
+        dom_layout.setContentsMargins(0, 0, 0, 0)
+        dom_layout.addWidget(QLabel("День месяца:"))
+        self._sched_dom = QSpinBox()
+        self._sched_dom.setRange(1, 31)
+        dom_layout.addWidget(self._sched_dom)
+        dom_layout.addStretch()
+        sched_layout.addWidget(self._sched_dom_widget)
+
+        self._sched_desc = QLabel("—")
+        self._sched_desc.setStyleSheet("color: #888;")
+        sched_layout.addWidget(self._sched_desc)
+        layout.addWidget(sched_group)
+
+        self._sched_freq.currentIndexChanged.connect(self._update_schedule_ui)
+        self._sched_interval.valueChanged.connect(self._update_schedule_ui)
+        self._sched_time.timeChanged.connect(self._update_schedule_ui)
+        self._sched_dom.valueChanged.connect(self._update_schedule_ui)
+        for cb in self._sched_day_checks.values():
+            cb.toggled.connect(self._update_schedule_ui)
 
         send_row = QHBoxLayout()
         send_now_btn = QPushButton("Отправить сводку сейчас")
@@ -407,6 +488,34 @@ class SettingsDialog(QDialog):
         self._preview.setReadOnly(True)
         layout.addWidget(self._preview)
         return tab
+
+    def _schedule_from_ui(self):
+        """Возвращает расписание из элементов управления."""
+        freq = self._sched_freq.currentData() or 'daily'
+        days = [i for i, cb in self._sched_day_checks.items() if cb.isChecked()]
+        return normalize_schedule({
+            'freq': freq,
+            'interval': self._sched_interval.value(),
+            'time': self._sched_time.time().toString('HH:mm'),
+            'days': days,
+            'day_of_month': self._sched_dom.value(),
+        })
+
+    def _update_schedule_ui(self, *args):
+        """Показывает поля, нужные для выбранной периодичности."""
+        if not hasattr(self, '_sched_freq'):
+            return
+        freq = self._sched_freq.currentData() or 'daily'
+        show_interval = freq in ('minutes', 'hours')
+        show_time = freq in ('daily', 'weekly', 'monthly')
+        self._sched_interval_label.setVisible(show_interval)
+        self._sched_interval.setVisible(show_interval)
+        self._sched_time_label.setVisible(show_time)
+        self._sched_time.setVisible(show_time)
+        self._sched_interval.setMaximum(1440 if freq == 'minutes' else 24)
+        self._sched_days_widget.setVisible(freq == 'weekly')
+        self._sched_dom_widget.setVisible(freq == 'monthly')
+        self._sched_desc.setText("Отправка: " + describe_schedule(self._schedule_from_ui()))
 
     def _send_now(self):
         if not self._save(close=False):
@@ -471,14 +580,27 @@ class SettingsDialog(QDialog):
         idx = self._notify_channel.findData(notify.get('channel', 'telegram'))
         self._notify_channel.setCurrentIndex(idx if idx >= 0 else 0)
         self._notify_errors.setChecked(bool(notify.get('send_on_errors', True)))
+        self._notify_refresh.setChecked(bool(notify.get('send_on_refresh', True)))
         self._notify_finish.setChecked(bool(notify.get('send_on_finish_monitoring', True)))
         self._notify_all_statuses.setChecked(
             bool(notify.get('include_all_statuses', False))
         )
-        self._daily_enabled.setChecked(bool(notify.get('auto_enabled', False)))
-        daily_time = QTime.fromString(notify.get('daily_time', '09:00') or '09:00', 'HH:mm')
-        if daily_time.isValid():
-            self._daily_time.setTime(daily_time)
+        schedule_enabled = notify.get('schedule_enabled', notify.get('auto_enabled', False))
+        self._sched_enabled.setChecked(bool(schedule_enabled))
+        schedule = notify.get('schedule')
+        if not isinstance(schedule, dict):
+            schedule = {'freq': 'daily', 'time': notify.get('daily_time', '09:00')}
+        sched = normalize_schedule(schedule)
+        freq_idx = self._sched_freq.findData(sched['freq'])
+        self._sched_freq.setCurrentIndex(freq_idx if freq_idx >= 0 else 2)
+        self._sched_interval.setValue(sched['interval'])
+        sched_time = QTime.fromString(sched['time'], 'HH:mm')
+        if sched_time.isValid():
+            self._sched_time.setTime(sched_time)
+        for day, cb in self._sched_day_checks.items():
+            cb.setChecked(day in sched['days'])
+        self._sched_dom.setValue(sched['day_of_month'])
+        self._update_schedule_ui()
 
         if self.main_window is not None:
             try:
@@ -510,14 +632,23 @@ class SettingsDialog(QDialog):
                 'chat_id': self._tg_chat_id.text().strip(),
             },
             'email': self._email_config_from_ui(),
-            'notify': {
-                'channel': self._notify_channel.currentData(),
-                'auto_enabled': self._daily_enabled.isChecked(),
-                'daily_time': self._daily_time.time().toString('HH:mm'),
-                'send_on_finish_monitoring': self._notify_finish.isChecked(),
-                'send_on_errors': self._notify_errors.isChecked(),
-                'include_all_statuses': self._notify_all_statuses.isChecked(),
-            },
+            'notify': self._collect_notify(),
+        }
+
+    def _collect_notify(self):
+        schedule = self._schedule_from_ui()
+        schedule_enabled = self._sched_enabled.isChecked()
+        return {
+            'channel': self._notify_channel.currentData(),
+            'schedule_enabled': schedule_enabled,
+            'schedule': schedule,
+            # Совместимость со старым форматом настроек
+            'auto_enabled': schedule_enabled,
+            'daily_time': schedule.get('time', '09:00'),
+            'send_on_finish_monitoring': self._notify_finish.isChecked(),
+            'send_on_errors': self._notify_errors.isChecked(),
+            'send_on_refresh': self._notify_refresh.isChecked(),
+            'include_all_statuses': self._notify_all_statuses.isChecked(),
         }
 
     def _validate(self, data):

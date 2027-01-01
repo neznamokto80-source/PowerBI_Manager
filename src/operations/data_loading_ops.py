@@ -340,38 +340,65 @@ class DataLoadingMethods(BaseOperations):
             self.progress.hide()   # скрываем прогресс-бар после завершения
     
     def load_test_data(self):
-        """Загружает тестовые данные (демо-режим) для скриншотов."""
+        """Загружает тестовые данные (демо-режим) для скриншотов и проверок."""
+        mw = self.main_window
         try:
-            self.main_window.log_message("Загрузка тестовых данных (демо-режим)...")
-            self.main_window.status_bar.showMessage("Загрузка тестовых данных...")
-            
-            # Создаем провайдер данных в демо-режиме
-            provider = get_data_provider(demo_mode=True)
-            
-            # Используем фиктивную рабочую область (или текущую, если есть)
-            workspace = self.main_window.current_workspace or "DefaultWorkspace"
-            
-            # Получаем демо-датасеты
-            datasets = provider.get_datasets_for_workspace(workspace, force_refresh=False)
-            
-            # Обогащаем каждый датасет информацией о следующем обновлении
+            mw.log_message("Загрузка тестовых данных (демо-режим)...")
+            mw.status_bar.showMessage("Загрузка тестовых данных...")
+
+            from src.test_data.generator import (
+                DEMO_WORKSPACE_ID,
+                generate_demo_datasets,
+                generate_demo_pbirs_reports,
+                generate_demo_workspaces,
+            )
+
+            if mw.current_mode == 'server':
+                from src.utils.pbirs_data_enricher import enrich_reports_list
+                reports = enrich_reports_list(generate_demo_pbirs_reports())
+                mw.pbirs_reports = reports
+                folders = mw.pbirs_operations._extract_folders_from_reports(reports)
+                mw.pbirs_folders = folders
+                if hasattr(mw, 'update_folders_combo'):
+                    mw.update_folders_combo(folders)
+                mw.workspace_combo.setEnabled(True)
+                mw.apply_filters()
+                mw.log_message(
+                    f"✓ Тестовые данные PBIRS: отчётов {len(reports)}, "
+                    f"папок {len(folders)}"
+                )
+                mw.status_bar.showMessage("Тестовые данные загружены", 3000)
+                return
+
+            workspaces = generate_demo_workspaces()
+            datasets = generate_demo_datasets()
             for ds in datasets:
                 self._enrich_dataset_refresh_info(ds)
-            
-            self.main_window.datasets = datasets
-            self.main_window.log_message(f"✓ Загружено тестовых датасетов: {len(datasets)}")
-            
-            # Обновление статистики (по всем датасетам)
+
+            mw.workspaces = workspaces
+            mw.current_workspace = DEMO_WORKSPACE_ID
+            if hasattr(mw, 'workspace_combo') and mw.workspace_combo is not None:
+                mw.workspace_combo.blockSignals(True)
+                try:
+                    mw.workspace_combo.clear()
+                    for ws in workspaces:
+                        mw.workspace_combo.addItem(ws.get('name', 'Без имени'), ws.get('id'))
+                    mw.workspace_combo.setCurrentIndex(0)
+                finally:
+                    mw.workspace_combo.blockSignals(False)
+                mw.workspace_combo.setEnabled(True)
+
+            mw.datasets = datasets
+            mw.log_message(f"✓ Загружено тестовых датасетов: {len(datasets)}")
+
             self.update_stats(datasets)
-            
-            # Применяем текущие фильтры для обновления таблицы и дерева
-            self.main_window.apply_filters()
-            
-            self.main_window.status_bar.showMessage("Тестовые данные загружены", 3000)
-            
+            mw.apply_filters()
+
+            mw.status_bar.showMessage("Тестовые данные загружены", 3000)
+
         except Exception as e:
-            self.main_window.log_message(f"✗ Ошибка загрузки тестовых данных: {e}")
-            self.main_window.status_bar.showMessage("Ошибка загрузки тестовых данных", 5000)
+            mw.log_message(f"✗ Ошибка загрузки тестовых данных: {e}")
+            mw.status_bar.showMessage("Ошибка загрузки тестовых данных", 5000)
     
     def update_dataset_table(self, datasets):
         """Обновляет таблицу датасетов."""
@@ -573,9 +600,11 @@ class DataLoadingMethods(BaseOperations):
                             or self.main_window.current_workspace)
             if integration is not None and dataset_id and workspace_id:
                 history = integration.get_refresh_history(dataset_id, workspace_id, limit=100) or []
+            elif dataset.get('history'):
+                history = list(dataset.get('history') or [])
         except Exception as e:
             self.main_window.log_message(f"Не удалось загрузить историю обновлений: {e}")
-            history = []
+            history = list(dataset.get('history') or []) if dataset else []
         table.setRowCount(len(history))
         for row, entry in enumerate(history):
             start = entry.get('startTimeLocal') or entry.get('startTime') or '—'
