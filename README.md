@@ -2,7 +2,7 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)](https://python.org)
 [![PyQt5](https://img.shields.io/badge/PyQt5-5.15+-green.svg)](https://riverbankcomputing.com/software/pyqt/)
-[![Version](https://img.shields.io/badge/version-1.3.3-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.4-brightgreen.svg)](CHANGELOG.md)
 
 Приложение для мониторинга и управления датасетами Microsoft Power BI Service, а также отчётами Power BI Report Server (PBIRS).
 
@@ -262,6 +262,7 @@ python -m src.test_data.generator test_data.json
 - **Telegram** — канал доставки сообщений: мастер создания бота, проверка токена, Chat ID, тестовое сообщение. Галочка «Включить рассылку в Telegram».
 - **Email** — канал доставки сообщений: SMTP-сервер, порт, TLS/SSL, логин, пароль, получатели, проверка и тестовое письмо. Галочка «Включить рассылку на Email».
 - **Рассылки** — что и когда отправлять (см. ниже).
+- **История отправок** — журнал отправок: время, тип (по расписанию, вручную, по событиям), канал, статус. Кнопки «Обновить» и «Очистить»; список обновляется при открытии вкладки.
 
 Вкладки **Telegram** и **Email** задают только канал и доступы. Что и когда отправлять, задаётся на вкладке **«Рассылки»**:
 
@@ -338,7 +339,7 @@ CHANGELOG.md                    — история изменений
 
 ```bash
 python build-exe.py
-python release.py --tag v1.3.3 --title "PowerBIManager v1.3.3" --notes CHANGELOG.md --asset dist/PowerBIManager.exe
+python release.py --tag v1.3.4 --title "PowerBIManager v1.3.4" --notes CHANGELOG.md --asset dist/PowerBIManager.exe
 ```
 
 ## Решение проблем
@@ -361,6 +362,7 @@ python release.py --tag v1.3.3 --title "PowerBIManager v1.3.3" --notes CHANGELOG
 
 Полная история — в [CHANGELOG.md](CHANGELOG.md).
 
+- **1.3.4** — история отправок вынесена в отдельную вкладку настроек после «Рассылок», сворачивание убрано.
 - **1.3.3** — журнал отправок (когда, канал, статус; сворачивается в настройках); папка данных задаётся в настройках; кнопка перегенерации тестовых данных; уведомления по событиям не отправляются при запуске; повторные сбои и повторы расписания; исправление TLS/SSL для Email.
 - **1.3.2** — генератор тестовых данных и кнопка «Тестовые данные» для обоих режимов; дерево папок PBIRS с иконками папок и контекстным меню «Добавить папку / Переименовать / Удалить»; кнопки «Отметить все» и «Снять все»; уведомления по выбранным событиям и периодическая отправка с настройкой периода в окне; примеры в `examples/` (FSD-документация и скриншоты); правило релизов — не больше 5.
 

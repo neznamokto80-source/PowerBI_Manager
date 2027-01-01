@@ -49,6 +49,9 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self._create_telegram_tab(), "Telegram")
         self.tabs.addTab(self._create_email_tab(), "Email")
         self.tabs.addTab(self._create_notify_tab(), "Рассылки")
+        self._history_tab = self._create_history_tab()
+        self.tabs.addTab(self._history_tab, "История отправок")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
 
         btns = QHBoxLayout()
         btns.addStretch()
@@ -559,19 +562,30 @@ class SettingsDialog(QDialog):
         self._preview.setReadOnly(True)
         self._preview.setMaximumHeight(120)
         layout.addWidget(self._preview)
+        return tab
+
+    # ---------- Вкладка «История отправок» ----------
+
+    def _create_history_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        hint = QLabel(
+            "Журнал отправок: когда, куда и с каким статусом уходили сообщения "
+            "(по расписанию, вручную, по событиям). Файл журнала — "
+            "notify_history.json в папке данных."
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
 
         hist_header = QHBoxLayout()
-        self._history_toggle_btn = QPushButton("▸ История отправок")
-        self._history_toggle_btn.setToolTip("Развернуть или свернуть историю отправок")
-        self._history_toggle_btn.clicked.connect(self._toggle_history)
-        hist_header.addWidget(self._history_toggle_btn)
-        hist_header.addStretch()
         hist_refresh_btn = QPushButton("Обновить")
         hist_refresh_btn.clicked.connect(self._reload_history)
         hist_header.addWidget(hist_refresh_btn)
         hist_clear_btn = QPushButton("Очистить")
         hist_clear_btn.clicked.connect(self._clear_history)
         hist_header.addWidget(hist_clear_btn)
+        hist_header.addStretch()
         layout.addLayout(hist_header)
 
         self._history_table = QTableWidget(0, 4)
@@ -584,21 +598,15 @@ class SettingsDialog(QDialog):
         hist_table_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         hist_table_header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         hist_table_header.setSectionResizeMode(3, QHeaderView.Stretch)
-        self._history_table.setMinimumHeight(130)
-        self._history_table.setVisible(False)
-        self._history_expanded = False
         layout.addWidget(self._history_table)
         return tab
 
-    # ---------- История отправок ----------
+    def _on_tab_changed(self, index):
+        """Обновляет историю отправок при открытии её вкладки."""
+        if self.tabs.widget(index) is getattr(self, '_history_tab', None):
+            self._reload_history()
 
-    def _toggle_history(self):
-        """Разворачивает или сворачивает историю отправок (как панель логов)."""
-        self._history_expanded = not getattr(self, '_history_expanded', False)
-        self._history_table.setVisible(self._history_expanded)
-        self._history_toggle_btn.setText(
-            "▾ История отправок" if self._history_expanded else "▸ История отправок"
-        )
+    # ---------- История отправок ----------
 
     def _reload_history(self):
         """Заполняет таблицу истории отправок из файла журнала."""
