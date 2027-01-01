@@ -20,6 +20,7 @@ from src.utils.stats_calculator import (
 )
 from src.utils.telegram_client import TelegramClient
 from src.utils.mailer import EmailSender
+from src.utils.notify_history import add_entry
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +55,10 @@ def collect_failed_details(items, mode: str = 'service') -> List[Dict[str, Any]]
                 continue
             name = str(item.get('Name') or 'Без имени')
             error, duration = extract_pbirs_refresh_info(item)
-            last_run = _format_moment(
-                item.get('LastRunDisplayFull')
-                or item.get('LastRunDisplay')
-                or item.get('LastRunTime')
-            )
+            raw_time = (item.get('LastRunDisplayFull')
+                        or item.get('LastRunDisplay')
+                        or item.get('LastRunTime') or '')
+            last_run = _format_moment(raw_time)
         else:
             last = item.get('last_refresh')
             last = last if isinstance(last, dict) else {}
@@ -70,16 +70,16 @@ def collect_failed_details(items, mode: str = 'service') -> List[Dict[str, Any]]
             if not status:
                 status = last_status or 'Failed'
             error, duration = extract_cloud_refresh_info(item)
-            last_run = _format_moment(
-                last.get('endTime') or last.get('startTime')
-                or item.get('lastRefreshTime')
-            )
+            raw_time = (last.get('endTime') or last.get('startTime')
+                        or item.get('lastRefreshTime') or '')
+            last_run = _format_moment(raw_time)
         result.append({
             'name': name,
             'status': status,
             'error': str(error or ''),
             'duration_sec': duration,
             'last_run': last_run,
+            'raw_time': str(raw_time or ''),
         })
     return result
 
@@ -94,26 +94,26 @@ def collect_status_details(items, mode: str = 'service') -> List[Dict[str, Any]]
             name = str(item.get('Name') or 'Без имени')
             status = str(item.get('LastStatus') or 'Не запускался')
             _error, duration = extract_pbirs_refresh_info(item)
-            last_run = _format_moment(
-                item.get('LastRunDisplayFull')
-                or item.get('LastRunDisplay')
-                or item.get('LastRunTime')
-            )
+            raw_time = (item.get('LastRunDisplayFull')
+                        or item.get('LastRunDisplay')
+                        or item.get('LastRunTime')
+                        or '')
+            last_run = _format_moment(raw_time)
         else:
             last = item.get('last_refresh')
             last = last if isinstance(last, dict) else {}
             name = str(item.get('name') or 'Без имени')
             status = str(item.get('status') or last.get('status') or '—')
             _error, duration = extract_cloud_refresh_info(item)
-            last_run = _format_moment(
-                last.get('endTime') or last.get('startTime')
-                or item.get('lastRefreshTime')
-            )
+            raw_time = (last.get('endTime') or last.get('startTime')
+                        or item.get('lastRefreshTime') or '')
+            last_run = _format_moment(raw_time)
         result.append({
             'name': name,
             'status': status,
             'duration_sec': duration,
             'last_run': last_run,
+            'raw_time': str(raw_time or ''),
         })
     return result
 
@@ -251,41 +251,48 @@ def send_email(config: Dict, subject: str, body_text: str, body_html: Optional[s
         return False, str(e)
 
 
+def _channel_problem(ch: str, tg: Dict, em: Dict) -> str:
+    """Причина, по которой канал нельзя использовать ('' — канал готов)."""
+    if ch == 'telegram':
+        if not tg.get('enabled'):
+            return 'рассылка в Telegram отключена'
+        if not tg.get('bot_token') or not tg.get('chat_id'):
+            return 'не заданы токен бота или Chat ID'
+    elif ch == 'email':
+        if not em.get('enabled'):
+            return 'рассылка на Email отключена'
+        if not em.get('smtp_host') or not em.get('to'):
+            return 'не заданы SMTP-сервер или получатель'
+    return ''
+
+
+def _send_to_channel(ch: str, tg: Dict, em: Dict, subject: str, plain: str,
+                     html_text: str) -> Tuple[bool, str]:
+    """Отправляет сообщение в один готовый канал."""
+    if ch == 'telegram':
+        return send_telegram(tg.get('bot_token', ''), tg.get('chat_id', ''),
+                             html_text, tg.get('parse_mode', 'HTML'))
+    return send_email(em, subject, plain, html_text.replace('\n', '<br>'))
+
+
 def send_event_message(settings, subject: str, plain: str, html_text: str,
                        log=None) -> Dict[str, Tuple[bool, str]]:
     """Отправляет событийное сообщение в выбранные каналы (Telegram/Email)."""
     tg = settings.section('telegram')
     em = settings.section('email')
     notify = settings.section('notify')
+    prefix = em.get('subject_prefix', '[Power BI Monitor]')
     results: Dict[str, Tuple[bool, str]] = {}
     for ch in _target_channels(notify):
-        if ch == 'telegram':
-            if not tg.get('enabled'):
-                results['telegram'] = (False, 'рассылка в Telegram отключена')
-                continue
-            if not tg.get('bot_token') or not tg.get('chat_id'):
-                results['telegram'] = (False, 'не заданы токен бота или Chat ID')
-                continue
-            results['telegram'] = send_telegram(
-                tg.get('bot_token', ''), tg.get('chat_id', ''), html_text,
-                tg.get('parse_mode', 'HTML')
-            )
-        elif ch == 'email':
-            if not em.get('enabled'):
-                results['email'] = (False, 'рассылка на Email отключена')
-                continue
-            if not em.get('smtp_host') or not em.get('to'):
-                results['email'] = (False, 'не заданы SMTP-сервер или получатель')
-                continue
-            prefix = em.get('subject_prefix', '[Power BI Monitor]')
-            results['email'] = send_email(
-                em, f"{prefix} {subject}", plain,
-                html_text.replace('\n', '<br>')
-            )
-        ok, msg = results.get(ch, (False, ''))
+        problem = _channel_problem(ch, tg, em)
+        if problem:
+            results[ch] = (False, problem)
+            continue
+        ok, msg = _send_to_channel(ch, tg, em, f"{prefix} {subject}", plain, html_text)
+        results[ch] = (ok, msg)
+        add_entry(f'Событие: {subject}', ch, ok, msg, subject=subject)
         if log:
-            mark = '✓' if ok else '✗'
-            log(f"{mark} Уведомление «{subject}» ({ch}): {msg}")
+            log(f"{'✓' if ok else '✗'} Уведомление «{subject}» ({ch}): {msg}")
     return results
 
 
@@ -314,7 +321,7 @@ def build_success_notification(details, html_mode: bool = False) -> str:
     return '\n'.join(lines)
 
 
-def send_summary(app, channels=None) -> Dict[str, Tuple[bool, str]]:
+def send_summary(app, channels=None, kind: str = 'Ручная отправка') -> Dict[str, Tuple[bool, str]]:
     """Отправляет сводку в настроенные каналы. Возвращает результат по каналам."""
     settings = SettingsManager()
     tg = settings.section('telegram')
@@ -331,31 +338,14 @@ def send_summary(app, channels=None) -> Dict[str, Tuple[bool, str]]:
     log = getattr(app, 'log_message', None)
 
     for ch in target:
-        if ch == 'telegram':
-            if not tg.get('enabled'):
-                results['telegram'] = (False, 'рассылка в Telegram отключена')
-                continue
-            if not tg.get('bot_token') or not tg.get('chat_id'):
-                results['telegram'] = (False, 'не заданы токен бота или Chat ID')
-                continue
-            ok, msg = send_telegram(
-                tg.get('bot_token', ''), tg.get('chat_id', ''), html_text,
-                tg.get('parse_mode', 'HTML')
-            )
-            results['telegram'] = (ok, msg)
-        elif ch == 'email':
-            if not em.get('enabled'):
-                results['email'] = (False, 'рассылка на Email отключена')
-                continue
-            if not em.get('smtp_host') or not em.get('to'):
-                results['email'] = (False, 'не заданы SMTP-сервер или получатель')
-                continue
-            ok, msg = send_email(em, subject, plain, html_text.replace('\n', '<br>'))
-            results['email'] = (ok, msg)
-
+        problem = _channel_problem(ch, tg, em)
+        if problem:
+            results[ch] = (False, problem)
+            continue
+        ok, msg = _send_to_channel(ch, tg, em, subject, plain, html_text)
+        results[ch] = (ok, msg)
+        add_entry(kind, ch, ok, msg, subject='Сводка')
         if log:
-            ok, msg = results.get(ch, (False, ''))
-            mark = '✓' if ok else '✗'
-            log(f"{mark} Рассылка ({ch}): {msg}")
+            log(f"{'✓' if ok else '✗'} Рассылка ({ch}): {msg}")
 
     return results

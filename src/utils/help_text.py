@@ -20,7 +20,7 @@ Power BI Report Server (PBIRS, сервер). Версия {version}.</p>
 <ul>
   <li>Требуется Windows и Python 3.10+ (проверено на 3.14).</li>
   <li>Зависимости: PyQt5, requests, python-dateutil, msal, azure-identity, requests_ntlm, pbixray, pandas.</li>
-  <li>Запуск: <code>python main.py</code> или <code>run.bat</code>.</li>
+  <li>Запуск: <code>python main.py</code> или <code>PowerBIManager.exe</code>.</li>
 </ul>
 
 <h2>2. Режимы работы: облако и сервер</h2>

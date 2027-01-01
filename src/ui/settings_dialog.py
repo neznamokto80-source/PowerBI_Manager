@@ -6,20 +6,26 @@ Telegram, Email, рассылки.
 """
 
 import logging
+import os
 
 from PyQt5.QtCore import QTime, Qt
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox, QTabWidget,
     QLabel, QLineEdit, QPushButton, QCheckBox, QComboBox, QTimeEdit,
-    QFileDialog, QMessageBox, QTextEdit, QWidget, QSpinBox, QRadioButton
+    QFileDialog, QMessageBox, QTextEdit, QWidget, QSpinBox, QRadioButton,
+    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
 )
 
 from src.core.settings_manager import SettingsManager
 from src.ui.themes import THEMES
 from src.ui.telegram_bot_wizard import TelegramBotWizard
 from src.utils.telegram_client import TelegramClient
-from src.utils.mailer import EmailSender
+from src.utils.mailer import EmailSender, resolve_tls_flags
 from src.utils.notifier import build_daily_summary
+from src.utils.notify_history import clear_history, load_history
+from src.utils.app_paths import (
+    app_data_dir, default_data_dir, migrate_data, set_data_dir,
+)
 from src.operations.notify_operations import (
     WEEKDAY_NAMES, describe_schedule, normalize_schedule,
 )
@@ -31,7 +37,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None, settings_manager=None, main_window=None):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
-        self.resize(680, 720)
+        self.resize(700, 860)
         self.settings = settings_manager or SettingsManager()
         self.main_window = main_window
 
@@ -134,8 +140,62 @@ class SettingsDialog(QDialog):
         pbit_layout.addWidget(pbit_hint)
         layout.addWidget(pbit_group)
 
+        data_group = QGroupBox("Папка данных (настройки, логи, история)")
+        data_layout = QVBoxLayout(data_group)
+        self._data_dir_edit = QLineEdit()
+        self._data_dir_edit.setReadOnly(True)
+        data_layout.addWidget(self._data_dir_edit)
+        data_row = QHBoxLayout()
+        data_browse_btn = QPushButton("Изменить…")
+        data_browse_btn.clicked.connect(self._browse_data_dir)
+        data_row.addWidget(data_browse_btn)
+        data_default_btn = QPushButton("По умолчанию")
+        data_default_btn.clicked.connect(self._reset_data_dir)
+        data_row.addWidget(data_default_btn)
+        data_row.addStretch()
+        data_layout.addLayout(data_row)
+        data_hint = QLabel(
+            "Новая папка применяется после перезапуска программы. "
+            "Текущие настройки, журналы и история копируются в неё."
+        )
+        data_hint.setWordWrap(True)
+        data_layout.addWidget(data_hint)
+        layout.addWidget(data_group)
+
+        demo_group = QGroupBox("Тестовые данные")
+        demo_layout = QHBoxLayout(demo_group)
+        demo_hint = QLabel(
+            "Кнопка создаёт тестовые данные (с текущим временем) и заполняет ими окно."
+        )
+        demo_hint.setWordWrap(True)
+        demo_layout.addWidget(demo_hint, 1)
+        demo_btn = QPushButton("Перегенерировать тестовые данные")
+        demo_btn.clicked.connect(self._regenerate_test_data)
+        demo_layout.addWidget(demo_btn)
+        layout.addWidget(demo_group)
+
         layout.addStretch()
         return tab
+
+    def _browse_data_dir(self):
+        """Выбор новой папки данных."""
+        start_dir = self._data_dir_edit.text().strip() or app_data_dir()
+        directory = QFileDialog.getExistingDirectory(self, "Папка данных", start_dir)
+        if directory:
+            self._data_dir_edit.setText(os.path.normpath(directory))
+
+    def _reset_data_dir(self):
+        """Возврат папки данных по умолчанию."""
+        self._data_dir_edit.setText(os.path.normpath(default_data_dir()))
+
+    def _regenerate_test_data(self):
+        """Создаёт тестовые данные заново и загружает их в окно."""
+        main_window = self.main_window
+        if main_window is None or not hasattr(main_window, 'load_test_data'):
+            QMessageBox.information(self, "Тестовые данные", "Перегенерация недоступна.")
+            return
+        main_window.load_test_data()
+        self._refresh_preview()
 
     def _browse_pbi_tools_path(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -292,6 +352,9 @@ class SettingsDialog(QDialog):
         self._em_ssl = QCheckBox("SSL (обычно порт 465)")
         flags_row.addWidget(self._em_tls)
         flags_row.addWidget(self._em_ssl)
+        # Режимы шифрования взаимоисключающие: SSL на порту 587 даёт ошибку WRONG_VERSION_NUMBER.
+        self._em_tls.toggled.connect(self._on_em_tls_toggled)
+        self._em_ssl.toggled.connect(self._on_em_ssl_toggled)
         form.addRow("Шифрование:", flags_row)
 
         self._em_username = QLineEdit()
@@ -330,6 +393,14 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._em_status)
         layout.addStretch()
         return tab
+
+    def _on_em_tls_toggled(self, checked):
+        if checked:
+            self._em_ssl.setChecked(False)
+
+    def _on_em_ssl_toggled(self, checked):
+        if checked:
+            self._em_tls.setChecked(False)
 
     def _email_config_from_ui(self):
         try:
@@ -486,8 +557,83 @@ class SettingsDialog(QDialog):
         layout.addWidget(QLabel("Предпросмотр сводки:"))
         self._preview = QTextEdit()
         self._preview.setReadOnly(True)
+        self._preview.setMaximumHeight(120)
         layout.addWidget(self._preview)
+
+        hist_header = QHBoxLayout()
+        self._history_toggle_btn = QPushButton("▸ История отправок")
+        self._history_toggle_btn.setToolTip("Развернуть или свернуть историю отправок")
+        self._history_toggle_btn.clicked.connect(self._toggle_history)
+        hist_header.addWidget(self._history_toggle_btn)
+        hist_header.addStretch()
+        hist_refresh_btn = QPushButton("Обновить")
+        hist_refresh_btn.clicked.connect(self._reload_history)
+        hist_header.addWidget(hist_refresh_btn)
+        hist_clear_btn = QPushButton("Очистить")
+        hist_clear_btn.clicked.connect(self._clear_history)
+        hist_header.addWidget(hist_clear_btn)
+        layout.addLayout(hist_header)
+
+        self._history_table = QTableWidget(0, 4)
+        self._history_table.setHorizontalHeaderLabels(["Время", "Тип", "Канал", "Статус"])
+        self._history_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self._history_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self._history_table.verticalHeader().setVisible(False)
+        hist_table_header = self._history_table.horizontalHeader()
+        hist_table_header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hist_table_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hist_table_header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        hist_table_header.setSectionResizeMode(3, QHeaderView.Stretch)
+        self._history_table.setMinimumHeight(130)
+        self._history_table.setVisible(False)
+        self._history_expanded = False
+        layout.addWidget(self._history_table)
         return tab
+
+    # ---------- История отправок ----------
+
+    def _toggle_history(self):
+        """Разворачивает или сворачивает историю отправок (как панель логов)."""
+        self._history_expanded = not getattr(self, '_history_expanded', False)
+        self._history_table.setVisible(self._history_expanded)
+        self._history_toggle_btn.setText(
+            "▾ История отправок" if self._history_expanded else "▸ История отправок"
+        )
+
+    def _reload_history(self):
+        """Заполняет таблицу истории отправок из файла журнала."""
+        if not hasattr(self, '_history_table'):
+            return
+        entries = load_history()
+        table = self._history_table
+        table.setRowCount(len(entries))
+        channels = {'telegram': 'Telegram', 'email': 'Email'}
+        for row, entry in enumerate(entries):
+            ok = bool(entry.get('ok'))
+            status = str(entry.get('status', '') or '')
+            values = [
+                str(entry.get('time', '') or ''),
+                str(entry.get('kind', '') or ''),
+                channels.get(str(entry.get('channel', '')), str(entry.get('channel', ''))),
+                ('✓ ' if ok else '✗ ') + (status or ('отправлено' if ok else 'ошибка')),
+            ]
+            for col, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                table.setItem(row, col, item)
+
+    def _clear_history(self):
+        """Очищает историю отправок после подтверждения."""
+        if not load_history():
+            return
+        answer = QMessageBox.question(
+            self, "История отправок", "Удалить все записи истории?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        if answer != QMessageBox.Yes:
+            return
+        clear_history()
+        self._reload_history()
 
     def _schedule_from_ui(self):
         """Возвращает расписание из элементов управления."""
@@ -524,7 +670,8 @@ class SettingsDialog(QDialog):
         if handler is None:
             QMessageBox.information(self, "Рассылка", "Отправка недоступна.")
             return
-        results = handler.send_summary_now()
+        results = handler.send_summary_now(kind='Вручную')
+        self._reload_history()
         lines = []
         for ch, (ok, msg) in (results or {}).items():
             mark = '✓' if ok else '✗'
@@ -534,6 +681,7 @@ class SettingsDialog(QDialog):
     # ---------- Загрузка/сохранение ----------
 
     def _load_values(self):
+        self._data_dir_edit.setText(os.path.normpath(app_data_dir()))
         data = self.settings.all()
         theme = data.get('theme')
         if theme and theme in THEMES:
@@ -568,8 +716,11 @@ class SettingsDialog(QDialog):
         self._em_enabled.setChecked(bool(em.get('enabled')))
         self._em_host.setText(em.get('smtp_host', '') or '')
         self._em_port.setText(str(em.get('smtp_port', 587) or 587))
-        self._em_tls.setChecked(bool(em.get('use_tls', True)))
-        self._em_ssl.setChecked(bool(em.get('use_ssl', False)))
+        use_tls, use_ssl = resolve_tls_flags(
+            bool(em.get('use_tls', True)), bool(em.get('use_ssl', False)),
+            em.get('smtp_port', 587))
+        self._em_tls.setChecked(use_tls)
+        self._em_ssl.setChecked(use_ssl)
         self._em_username.setText(em.get('username', '') or '')
         self._em_password.setText(em.get('password', '') or '')
         self._em_from.setText(em.get('from', '') or '')
@@ -602,14 +753,20 @@ class SettingsDialog(QDialog):
         self._sched_dom.setValue(sched['day_of_month'])
         self._update_schedule_ui()
 
-        if self.main_window is not None:
-            try:
-                self._preview.setPlainText(build_daily_summary(
-                    self.main_window,
-                    include_all_statuses=self._notify_all_statuses.isChecked(),
-                ))
-            except Exception:
-                self._preview.setPlainText("Нет данных для сводки.")
+        self._refresh_preview()
+        self._reload_history()
+
+    def _refresh_preview(self):
+        """Обновляет предпросмотр сводки по текущим данным окна."""
+        if self.main_window is None:
+            return
+        try:
+            self._preview.setPlainText(build_daily_summary(
+                self.main_window,
+                include_all_statuses=self._notify_all_statuses.isChecked(),
+            ))
+        except Exception:
+            self._preview.setPlainText("Нет данных для сводки.")
 
     def _collect(self):
         try:
@@ -689,6 +846,14 @@ class SettingsDialog(QDialog):
         self.settings.update_section('telegram', data['telegram'])
         self.settings.update_section('email', data['email'])
         self.settings.update_section('notify', data['notify'])
+        new_dir = self._data_dir_edit.text().strip()
+        if new_dir and os.path.normcase(os.path.abspath(new_dir)) != os.path.normcase(os.path.abspath(app_data_dir())):
+            migrate_data(app_data_dir(), new_dir)
+            set_data_dir(new_dir)
+            QMessageBox.information(
+                self, "Папка данных",
+                "Папка данных изменена. Перезапустите программу, чтобы изменения применились."
+            )
         if not self.settings.save():
             QMessageBox.warning(self, "Настройки", "Не удалось сохранить файл настроек.")
             return False

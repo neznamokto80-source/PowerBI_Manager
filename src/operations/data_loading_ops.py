@@ -598,7 +598,10 @@ class DataLoadingMethods(BaseOperations):
             dataset_id = dataset.get('id')
             workspace_id = (dataset.get('workspaceId') or dataset.get('workspace_id')
                             or self.main_window.current_workspace)
-            if integration is not None and dataset_id and workspace_id:
+            # У тестовых данных история встроена в датасет: к API не обращаемся,
+            # иначе приложение само запускает вход в Power BI.
+            use_api = not dataset.get('demo') and integration is not None
+            if use_api and dataset_id and workspace_id:
                 history = integration.get_refresh_history(dataset_id, workspace_id, limit=100) or []
             elif dataset.get('history'):
                 history = list(dataset.get('history') or [])

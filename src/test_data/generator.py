@@ -223,6 +223,7 @@ def generate_demo_datasets(workspace_id: str = DEMO_WORKSPACE_ID,
             'configuredBy': 'olga.petrova@example.com',
             'last_refresh': last_refresh,
             'history': history,
+            'demo': True,  # тестовые данные: реальные запросы к API не нужны
             'has_errors': status == 'Failed',
             'size_mb': 120 + idx * 35,
         }
