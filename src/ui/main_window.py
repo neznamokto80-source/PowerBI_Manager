@@ -8,7 +8,7 @@
 import logging
 
 from PyQt5.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QSplitter, QStatusBar,
+    QMainWindow, QWidget, QVBoxLayout, QSplitter, QStatusBar, QFrame,
     QTableWidgetItem, QDialog, QFormLayout, QLabel, QPushButton, QTextEdit,
     QMessageBox, QApplication
 )
@@ -148,6 +148,18 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
         # Панель с отдельными кнопками (вместо панели инструментов)
         button_panel = self.ui_components.create_button_panel()
         main_layout.addWidget(button_panel)
+
+        # Горизонтальная полоса между шапкой и основным окном
+        toolbar_divider = QFrame()
+        toolbar_divider.setObjectName("toolbar_divider")
+        toolbar_divider.setFixedHeight(1)
+        self.toolbar_divider = toolbar_divider
+        main_layout.addWidget(toolbar_divider)
+
+        # Единая панель хода операций (прогресс по файлам, ошибки, повтор)
+        from src.ui.widgets.operation_panel import OperationPanel
+        self.operation_panel = OperationPanel()
+        main_layout.addWidget(self.operation_panel)
         
         # Вертикальный разделитель для основной области и логов
         vertical_splitter = QSplitter(Qt.Vertical)
@@ -160,6 +172,8 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
         # Левая панель (навигация)
         left_panel = self.ui_components.create_left_panel()
         self.left_panel = left_panel
+        left_panel.setFixedWidth(300)
+        horizontal_splitter.setHandleWidth(1)
         horizontal_splitter.addWidget(left_panel)
         
         # Центральная панель (контент)
@@ -226,10 +240,10 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
             # (там запрашиваются параметры сервера и вызывается initialize_backend_pbirs)
         return self.pbirs_operations.connect_to_powerbi_report_server()
     
-    def load_pbirs_reports(self, reports=None):
-        """Загружает отчеты Power BI Report Server."""
+    def load_pbirs_reports(self, reports=None, folder_items=None):
+        """Загружает отчеты и структуру папок Power BI Report Server."""
         if hasattr(self, 'pbirs_operations'):
-            return self.pbirs_operations.load_pbirs_reports(reports)
+            return self.pbirs_operations.load_pbirs_reports(reports, folder_items)
     
     def update_folders_combo(self, folders):
         """
@@ -441,9 +455,26 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
             report.get('Id', ''), report.get('Name', 'Без имени'), report_type
         )
     
-    def upload_pbirs_report(self):
+    def upload_pbirs_report(self, folder_path=None):
         """Загрузка .pbix-отчёта на сервер PBIRS."""
-        return self.pbirs_operations.upload_pbirs_report()
+        return self.pbirs_operations.upload_pbirs_report(folder_path)
+
+    def upload_pbirs_files(self, file_paths, folder_path=None):
+        """Загрузка нескольких .pbix-файлов в папку PBIRS."""
+        return self.pbirs_operations.upload_pbirs_file_paths(file_paths, folder_path)
+
+    def replace_pbirs_report(self, report, file_path=None):
+        """Замена отчёта PBIRS из .pbix с резервной копией."""
+        return self.pbirs_operations.replace_pbirs_report(report, file_path)
+
+    def rename_pbirs_report(self, report):
+        return self.pbirs_operations.rename_pbirs_report(report)
+
+    def move_pbirs_report(self, report):
+        return self.pbirs_operations.move_pbirs_report(report)
+
+    def restore_pbirs_backup(self, entry):
+        return self.pbirs_operations.restore_pbirs_backup(entry)
 
     # ========== Отметки строк ==========
 
@@ -678,15 +709,21 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
         )
 
     def create_pbirs_report_documentation(self):
-        """Документация по выбранному отчёту PBIRS (MD, HTML)."""
+        """Открывает вкладку «Документация» для выбранного отчёта PBIRS."""
         report = self._get_current_pbirs_report()
         if not report:
             self.log_message("Не выбран отчёт PBIRS")
             return
-        report_type = report.get('ReportType', 'PowerBIReports')
-        self.pbirs_operations.create_pbirs_report_documentation(
-            report.get('Id', ''), report.get('Name', 'Без имени'), report_type,
-        )
+        tab = getattr(self, 'documentation_tab', None)
+        if tab is None:
+            report_type = report.get('ReportType', 'PowerBIReports')
+            self.pbirs_operations.create_pbirs_report_documentation(
+                report.get('Id', ''), report.get('Name', 'Без имени'), report_type,
+            )
+            return
+        self.show_pbit_documentation()
+        if hasattr(tab, 'select_pbirs_report'):
+            tab.select_pbirs_report(report)
 
     def create_pbirs_reports_documentation_batch(self, reports):
         return self.pbirs_operations.create_reports_documentation_batch(reports)
@@ -696,11 +733,22 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
         return self.pbirs_operations.create_cloud_reports_documentation(datasets)
 
     def show_pbit_documentation(self, path=None):
-        """Диалог «Документация из PBIT» для локального файла .pbit."""
-        from src.ui.pbit_doc_dialog import PbitDocumentationDialog
-        initial = path if isinstance(path, str) else None
-        dialog = PbitDocumentationDialog(self, initial_path=initial)
-        dialog.exec()
+        """Открывает вкладку «Документация» (при необходимости с файлом)."""
+        tab = getattr(self, 'documentation_tab', None)
+        if tab is None:
+            from src.ui.pbit_doc_dialog import PbitDocumentationDialog
+            initial = path if isinstance(path, str) else None
+            dialog = PbitDocumentationDialog(self, initial_path=initial)
+            dialog.exec()
+            return
+        if hasattr(self, 'tab_widget'):
+            for i in range(self.tab_widget.count()):
+                if self.tab_widget.tabText(i) == 'Создать документацию':
+                    self.tab_widget.setCurrentIndex(i)
+                    break
+        tab.refresh_sources()
+        if isinstance(path, str) and path.strip():
+            tab.set_file(path)
 
     def on_cloud_type_filter_changed(self, kind):
         """Применяет фильтр «Отчёты/Датасеты» в облачной таблице."""
@@ -1174,15 +1222,8 @@ class PowerBIMonitorUI(RefreshWatchMixin, ModesMixin, PBIRSTablesMixin,
     def update_workflow_step(self):
         """Обновляет подсказку текущего шага работы в верхней панели."""
         label = getattr(self, 'workflow_label', None)
-        if label is None:
-            return
-        if not getattr(self, '_connected', False):
-            text = "Шаг 1: подключитесь к облаку или серверу"
-        elif getattr(self, 'current_dataset', None) or getattr(self, 'current_pbirs_report', None):
-            text = "Шаг 3: выберите действие — обновить, скачать, документация"
-        else:
-            text = "Шаг 2: выберите рабочую область или отчёт"
-        label.setText(text)
+        if label is not None:
+            label.setText("")
 
     def set_compact_view(self, table, compact: bool):
         """Переключает компактный вид таблицы."""

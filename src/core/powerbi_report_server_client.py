@@ -564,6 +564,172 @@ class PowerBIReportServerClient:
         self._make_request(endpoint, method="DELETE")
         logger.info(f"Отчёт {report_id} успешно удалён")
 
+    @staticmethod
+    def normalize_folder_path(path: str) -> str:
+        """Приводит путь папки к виду «/Папка/Вложенная» (корень — «/»)."""
+        value = str(path or "/").strip().replace("\\", "/")
+        if not value.startswith("/"):
+            value = "/" + value
+        while "//" in value:
+            value = value.replace("//", "/")
+        if len(value) > 1:
+            value = value.rstrip("/")
+        return value or "/"
+
+    @classmethod
+    def catalog_item_endpoint(cls, path: str) -> str:
+        """Endpoint OData для элемента каталога по пути.
+
+        Пробелы, кириллица и спецсимволы кодируются процентами;
+        одинарная кавычка в литерале OData удваивается.
+        """
+        from urllib.parse import quote
+        value = cls.normalize_folder_path(path)
+        literal = value.replace("'", "''")
+        encoded = quote(literal, safe="/'")
+        return f"CatalogItems(Path='{encoded}')"
+
+    def create_folder(self, name: str, parent_path: str = "/") -> Dict[str, Any]:
+        """Создаёт папку на сервере отчётов (POST /Folders).
+
+        Args:
+            name: Имя новой папки.
+            parent_path: Путь родительской папки; "/" — корень.
+
+        Returns:
+            Ответ API с созданной папкой (Id, Path и т. д.).
+
+        Raises:
+            APIRequestError: При ошибке запроса; 409 — папка уже есть.
+        """
+        name = str(name or "").strip()
+        if not name:
+            raise ValueError("Имя папки не должно быть пустым")
+        parent = self.normalize_folder_path(parent_path)
+        data = {
+            "@odata.type": "#Model.Folder",
+            "Path": parent,
+            "Name": name,
+        }
+        logger.info(f"Создание папки: name='{name}', path='{parent}'")
+        try:
+            result = self._make_request("Folders", method="POST", data=data)
+        except APIRequestError as e:
+            if e.status_code == 409:
+                full_path = f"{parent.rstrip('/')}/{name}"
+                raise APIRequestError(
+                    f"Папка уже существует на сервере: {full_path}",
+                    status_code=409,
+                ) from e
+            raise
+        return result if isinstance(result, dict) else {}
+
+    def ensure_folder_path(self, path: str) -> str:
+        """Создаёт все отсутствующие папки по пути «/A/B/C».
+
+        Возвращает нормализованный путь. Уже существующие папки (409)
+        и папки из списка сервера пропускаются.
+        """
+        target = self.normalize_folder_path(path)
+        if target == "/":
+            return target
+        existing = set()
+        try:
+            folders = self.get_folders()
+        except APIRequestError:
+            folders = []
+        for folder in folders:
+            folder_path = folder.get("Path") or ""
+            if folder_path:
+                existing.add(self.normalize_folder_path(folder_path))
+        parent = "/"
+        for segment in [s for s in target.split("/") if s]:
+            current = f"/{segment}" if parent == "/" else f"{parent}/{segment}"
+            if current not in existing:
+                try:
+                    self.create_folder(segment, parent)
+                except APIRequestError as e:
+                    if e.status_code != 409:
+                        raise
+            parent = current
+        return target
+
+    def get_folders(self) -> List[Dict[str, Any]]:
+        """Возвращает список папок каталога (GET /Folders)."""
+        data = self._make_request("Folders")
+        items = data.get("value") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            return []
+        return [item for item in items if isinstance(item, dict)]
+
+    def get_catalog_item(self, path: str) -> Dict[str, Any]:
+        """Возвращает элемент каталога по полному пути."""
+        normalized = self.normalize_folder_path(path)
+        endpoint = self.catalog_item_endpoint(normalized)
+        try:
+            result = self._make_request(endpoint)
+        except APIRequestError as e:
+            if e.status_code == 404:
+                raise APIRequestError(
+                    f"Папка не найдена на сервере: {normalized}",
+                    status_code=404,
+                ) from e
+            raise
+        return result if isinstance(result, dict) else {}
+
+    def rename_folder(self, path: str, new_name: str) -> None:
+        """Переименовывает папку на сервере отчётов.
+
+        Используется типизированный endpoint PATCH /Folders({Id}) и полное
+        определение папки с @odata.type: без типа сервер отвечает 400
+        «Exception has been thrown by the target of an invocation».
+        """
+        from urllib.parse import quote
+        new_name = str(new_name or "").strip()
+        if not new_name or "/" in new_name or "\\" in new_name:
+            raise ValueError("Недопустимое имя папки")
+        old_path = self.normalize_folder_path(path)
+        item = self.get_catalog_item(old_path)
+        item_id = item.get("Id")
+        if not item_id:
+            raise APIRequestError(
+                f"Папка не найдена на сервере: {old_path}", status_code=404
+            )
+        parent = old_path.rsplit("/", 1)[0]
+        new_path = f"{parent}/{new_name}" if parent else f"/{new_name}"
+        safe_id = quote(str(item_id), safe="")
+        payload = {
+            "@odata.type": "#Model.Folder",
+            "Id": item_id,
+            "Name": new_name,
+            "Path": new_path,
+            "Description": item.get("Description") or "",
+            "Type": "Folder",
+        }
+        logger.info(f"Переименование папки {old_path} -> {new_path}")
+        try:
+            self._make_request(
+                f"Folders({safe_id})", method="PATCH", data=payload
+            )
+        except APIRequestError as e:
+            if e.status_code == 409:
+                raise APIRequestError(
+                    f"Папка с именем '{new_name}' уже существует на сервере",
+                    status_code=409,
+                ) from e
+            raise
+
+    def delete_folder(self, path: str) -> None:
+        """Удаляет папку и вложенные элементы на сервере отчётов."""
+        from urllib.parse import quote
+        item = self.get_catalog_item(path)
+        item_id = item.get("Id")
+        if not item_id:
+            raise APIRequestError(f"Папка не найдена на сервере: {path}", status_code=404)
+        safe_id = quote(str(item_id), safe="")
+        logger.info(f"Удаление папки {path} (Id={item_id})")
+        self._make_request(f"Folders({safe_id})", method="DELETE")
+
     def create_report(self, name: str, path: str) -> str:
         """
         Создаёт новый отчёт на сервере (без содержимого).
@@ -584,6 +750,53 @@ class PowerBIReportServerClient:
         report_id = result.get("Id", "")
         logger.info(f"Отчёт создан, ID: {report_id}")
         return report_id
+
+    @staticmethod
+    def build_report_metadata_payload(report_id: str, new_name: str,
+                                      new_folder: str = '/') -> dict:
+        """Формат тела PATCH для переименования/переноса отчёта."""
+        name = str(new_name or '').strip()
+        if not name or '/' in name or '\\' in name:
+            raise ValueError('Недопустимое имя отчёта')
+        folder = PowerBIReportServerClient.normalize_folder_path(new_folder)
+        new_path = f"{folder.rstrip('/')}/{name}" if folder != '/' else f"/{name}"
+        return {
+            '@odata.type': '#Model.PowerBIReport',
+            'Id': report_id,
+            'Name': name,
+            'Path': new_path,
+        }
+
+    @staticmethod
+    def report_metadata_endpoint(report_id: str) -> str:
+        """Endpoint отчёта для PATCH-запроса."""
+        from urllib.parse import quote
+        return f"PowerBIReports({quote(str(report_id), safe='')})"
+
+    def update_report(self, report_id: str, new_name: str, new_folder: str = '/',
+                      report_type: str = 'PowerBIReports') -> None:
+        """Переименовывает или переносит отчёт через PATCH."""
+        report_type = self.normalize_report_type(report_type)
+        if report_type != 'PowerBIReports':
+            raise APIRequestError(
+                'Переименование и перенос доступны только для PBIX-отчётов'
+            )
+        payload = self.build_report_metadata_payload(report_id, new_name, new_folder)
+        endpoint = self.report_metadata_endpoint(report_id)
+        logger.info(f"Обновление отчёта {report_id}: {payload['Path']}")
+        self._make_request(endpoint, method="PATCH", data=payload)
+
+    def rename_report(self, report_id: str, new_name: str,
+                      new_folder: str = '/',
+                      report_type: str = 'PowerBIReports') -> None:
+        """Переименование отчёта (отдельный метод для проверки API)."""
+        self.update_report(report_id, new_name, new_folder, report_type)
+
+    def move_report(self, report_id: str, new_name: str,
+                    new_folder: str = '/',
+                    report_type: str = 'PowerBIReports') -> None:
+        """Перенос отчёта (отдельный метод для проверки API)."""
+        self.update_report(report_id, new_name, new_folder, report_type)
 
     def upload_report_content(self, report_id: str, file_path: str) -> None:
         """

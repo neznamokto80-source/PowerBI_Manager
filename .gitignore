@@ -4,3 +4,20 @@ test_path.py
 *.pyc
 *.exe
 debug\*
+# Пользовательские данные и артефакты сборки
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+settings.json
+notify_history.json
+app_state.json
+powerbimanager.db*
+backups/
+build/
+dist/
+build.log
+*.spec
+*.egg-info/
+docs/generated/

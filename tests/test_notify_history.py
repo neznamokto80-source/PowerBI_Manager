@@ -10,7 +10,7 @@ from src.utils import notify_history
 class NotifyHistoryTest(unittest.TestCase):
     def setUp(self):
         self.tmp_dir = tempfile.TemporaryDirectory()
-        self.path = os.path.join(self.tmp_dir.name, 'notify_history.json')
+        self.path = os.path.join(self.tmp_dir.name, 'powerbimanager.db')
         self._orig_path = notify_history.history_path
         notify_history.history_path = lambda: self.path
 

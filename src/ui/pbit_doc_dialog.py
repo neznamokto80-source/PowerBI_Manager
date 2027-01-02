@@ -15,6 +15,9 @@ from PyQt5.QtWidgets import (
 )
 
 from src.docgen import PbitParseError, generate_documentation
+from src.ui.widgets.dialogs import (
+    format_error, install_shortcuts, make_hint, make_title,
+)
 from src.utils.background import run_in_background
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,17 +45,12 @@ class PbitDocumentationDialog(QDialog):
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(10)
 
-        title = QLabel("Документация по отчёту Power BI (FSD)")
-        title.setStyleSheet("font-size: 16px; font-weight: 600;")
-        root.addWidget(title)
-        hint = QLabel(
+        root.addWidget(make_title("Документация по отчёту Power BI (FSD)"))
+        root.addWidget(make_hint(
             "Создаёт один файл FSD_<отчёт>_<дата>.html: модель, меры, связи, "
             "схема модели, листы, макеты, фильтры, RLS. "
             ".pbix сначала конвертируется в .pbit (бинарная модель — через pbixray)."
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: palette(mid);")
-        root.addWidget(hint)
+        ))
 
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
@@ -79,13 +77,10 @@ class PbitDocumentationDialog(QDialog):
         grid.addWidget(self.browse_output_btn, 1, 2)
         root.addLayout(grid)
 
-        note = QLabel(
+        root.addWidget(make_hint(
             "Файлы .pbix конвертируются в .pbit и только потом строится документация. "
             "Для бинарной модели нужен пакет pbixray."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: palette(mid);")
-        root.addWidget(note)
+        ))
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
@@ -123,6 +118,7 @@ class PbitDocumentationDialog(QDialog):
 
         if isinstance(initial_path, str) and initial_path.strip():
             self.path_edit.setText(os.path.abspath(initial_path))
+        install_shortcuts(self, on_save=self._generate, on_cancel=self.reject)
         self._update_buttons()
 
     def _update_buttons(self):

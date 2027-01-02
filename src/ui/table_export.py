@@ -173,7 +173,10 @@ def add_export_menu_items(menu, table):
     select_action.triggered.connect(lambda: select_all_rows(table))
     menu.addAction(select_action)
 
-    copy_action = QAction("Копировать в Excel", menu)
+    copy_action = QAction("Копировать для Excel", menu)
+    copy_action.setToolTip(
+        "Скопировать таблицу в буфер обмена; вставьте её в Excel как таблицу"
+    )
     copy_action.setShortcut(QKeySequence.Copy)  # Ctrl+C
     copy_action.triggered.connect(lambda: copy_table_to_clipboard_and_notify(table))
     menu.addAction(copy_action)

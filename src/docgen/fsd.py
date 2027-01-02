@@ -60,8 +60,13 @@ def generate_fsd(pbit_path: str,
                  basename: Optional[str] = None,
                  title: str = '',
                  focus: str = '',
-                 mockup: str = 'both') -> Dict[str, Any]:
-    """Создаёт FSD_<отчёт>_<дата>.html из .pbit (или .pbix через .pbit)."""
+                 mockup: str = 'both',
+                 output_filename: Optional[str] = None) -> Dict[str, Any]:
+    """Создаёт FSD_<отчёт>_<дата>.html из .pbit (или .pbix через .pbit).
+
+    output_filename задаёт точное имя HTML-файла (например, из вкладки
+    «Документация»). Пустое значение — имя с датой и временем.
+    """
     if not pbit_path or not os.path.isfile(str(pbit_path)):
         raise PbitParseError(f"Файл не найден: {pbit_path}")
     original_path = str(pbit_path)
@@ -82,7 +87,14 @@ def generate_fsd(pbit_path: str,
             output_dir = os.path.dirname(os.path.abspath(original_path))
         os.makedirs(output_dir, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        html_path = os.path.join(output_dir, f"FSD_{stem}_{stamp}.html")
+        if output_filename and str(output_filename).strip():
+            file_stem = _safe_name(
+                os.path.splitext(os.path.basename(str(output_filename).strip()))[0]
+            )
+            html_name = f"{file_stem}.html"
+        else:
+            html_name = f"FSD_{stem}_{stamp}.html"
+        html_path = os.path.join(output_dir, html_name)
         content = build_html(result, title=title or result.title,
                              focus=focus, mockup=mockup)
         with open(html_path, 'w', encoding='utf-8', newline='\n') as handle:

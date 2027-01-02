@@ -22,6 +22,10 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from src.ui.widgets.dialogs import (
+    install_shortcuts, make_hint, make_title, style_button,
+)
+
 DAY_NAMES_API = [
     "Sunday",
     "Monday",
@@ -79,6 +83,14 @@ class ScheduleEditorDialog(QDialog):
 
         self._day_checks: Dict[str, QCheckBox] = {}
         root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(10)
+
+        root.addWidget(make_title("Расписание обновления датасета"))
+        root.addWidget(make_hint(
+            "Дни и время задаются в выбранном часовом поясе (как в Power BI Service). "
+            "Ctrl+S — сохранить, Esc — закрыть."
+        ))
 
         days_group = QGroupBox("Дни недели")
         days_layout = QVBoxLayout()
@@ -109,9 +121,9 @@ class ScheduleEditorDialog(QDialog):
         # Установить значения по умолчанию 03:00
         self._hours_combo.setCurrentText("03")
         self._minutes_combo.setCurrentText("00")
-        add_btn = QPushButton("Добавить время")
+        add_btn = style_button(QPushButton("Добавить время"), "secondary")
         add_btn.clicked.connect(self._add_time)
-        rem_btn = QPushButton("Удалить выбранное")
+        rem_btn = style_button(QPushButton("Удалить выбранное"), "secondary")
         rem_btn.clicked.connect(self._remove_time)
         times_row.addWidget(QLabel("Часы:"))
         times_row.addWidget(self._hours_combo)
@@ -157,25 +169,21 @@ class ScheduleEditorDialog(QDialog):
         form.addWidget(self._enabled_cb)
         root.addWidget(form_host)
 
-        hint = QLabel(
-            "Дни и время задаются в выбранном часовом поясе (как в Power BI Service)."
-        )
-        hint.setWordWrap(True)
-        root.addWidget(hint)
-
         btn_row = QHBoxLayout()
-        save_btn = QPushButton("Сохранить")
-        save_btn.clicked.connect(self._on_save)
-        del_btn = QPushButton("Удалить расписание")
+        del_btn = style_button(QPushButton("Удалить расписание"), "secondary")
         del_btn.setToolTip("Отключить запланированное обновление в Power BI")
         del_btn.clicked.connect(self._on_delete)
-        cancel_btn = QPushButton("Отмена")
+        cancel_btn = style_button(QPushButton("Отмена"), "secondary")
         cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(save_btn)
+        save_btn = style_button(QPushButton("Сохранить"), "primary")
+        save_btn.setDefault(True)
+        save_btn.clicked.connect(self._on_save)
         btn_row.addWidget(del_btn)
         btn_row.addStretch()
         btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(save_btn)
         root.addLayout(btn_row)
+        install_shortcuts(self, on_save=self._on_save, on_cancel=self.reject)
 
     def action(self) -> int:
         return self._result_action

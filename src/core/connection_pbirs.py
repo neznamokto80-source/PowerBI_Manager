@@ -171,39 +171,10 @@ class PBIRSConnectionMethods:
             self.main_window.update_ui_for_disconnected_state()
     
     def _extract_folders_from_reports(self, reports: list) -> list:
-        """
-        Извлекает уникальные папки из списка отчетов PBIRS.
-        
-        Args:
-            reports: Список отчетов (каждый отчет - dict с полем 'Path')
-            
-        Returns:
-            Список уникальных папок (строки), включая корневую '/'
-        """
-        folders = set()
-        folders.add('/')  # Корневая папка
-        for report in reports:
-            path = report.get('Path', '')
-            if path:
-                # Убедимся, что path - строка
-                if not isinstance(path, str):
-                    path = str(path)
-                # Путь вида "/folder/subfolder/report"
-                # Добавляем все родительские директории
-                parts = path.strip('/').split('/')
-                current = ''
-                for part in parts[:-1]:  # Исключаем последний элемент (имя отчета)
-                    current += '/' + part
-                    folders.add(current)
-                # Также добавляем полный путь как папку (если отчет лежит прямо в папке)
-                # Но обычно Path указывает на сам отчет, а не папку.
-                # Для простоты добавляем директорию отчета (убираем последний элемент)
-                dir_path = '/'.join(parts[:-1]) if len(parts) > 1 else '/'
-                if dir_path:
-                    folders.add('/' + dir_path if not dir_path.startswith('/') else dir_path)
-        # Преобразуем в список и сортируем
-        return sorted(list(folders))
-    
+        """Извлекает уникальные папки из списка отчетов PBIRS."""
+        from src.utils.pbirs_folders import extract_folder_paths
+        return extract_folder_paths([], reports)
+
     def load_pbirs_reports(self):
         """Загружает отчеты Power BI Report Server."""
         if not self.main_window.client or not hasattr(self.main_window.client, 'get_powerbi_reports'):
@@ -216,8 +187,15 @@ class PBIRSConnectionMethods:
             # Сохраняем отчеты для использования в UI
             self.main_window.pbirs_reports = reports
             
-            # Извлекаем папки и обновляем комбобокс
-            folders = self._extract_folders_from_reports(reports)
+            # Реальные папки сервера (включая пустые) + папки отчётов
+            from src.utils.pbirs_folders import extract_folder_paths
+            folder_items = []
+            if hasattr(self.main_window.client, 'get_folders'):
+                try:
+                    folder_items = self.main_window.client.get_folders() or []
+                except Exception as e:
+                    self.main_window.log_message(f"⚠ Не удалось загрузить список папок PBIRS: {e}")
+            folders = extract_folder_paths(folder_items, reports)
             self.main_window.pbirs_folders = folders
             # Вызываем метод обновления UI (если он существует)
             if hasattr(self.main_window, 'update_folders_combo'):

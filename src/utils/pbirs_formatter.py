@@ -20,7 +20,7 @@ def format_datetime(dt_str: Optional[str]) -> str:
         if dt_str.endswith('Z'):
             dt_str = dt_str[:-1] + '+00:00'
         dt = datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
-        return dt.strftime("%d.%m.%Y %H:%M:%S")
+        return dt.strftime("%d.%m.%Y %H:%M")
     except:
         return dt_str
 
@@ -199,7 +199,7 @@ def compute_next_run(recurrence: Optional[Dict], start_dt_str: Optional[str], en
     end = parse_iso_to_naive(end_dt_str) if end_dt_str and end_dt_str != "0001-01-01T00:00:00Z" else None
     current_dt = datetime.now()
     if start > current_dt:
-        return start.strftime("%d.%m.%Y в %H:%M")
+        return start.strftime("%d.%m.%Y %H:%M")
     run_hour, run_minute = start.hour, start.minute
 
     # 1. DailyRecurrence
@@ -223,7 +223,7 @@ def compute_next_run(recurrence: Optional[Dict], start_dt_str: Optional[str], en
         next_dt = datetime.combine(next_date, datetime.min.time().replace(hour=run_hour, minute=run_minute))
         if next_dt < current_dt:
             next_dt += timedelta(days=interval)
-        return next_dt.strftime("%d.%m.%Y в %H:%M")
+        return next_dt.strftime("%d.%m.%Y %H:%M")
 
     # 2. WeeklyRecurrence
     weekly = recurrence.get("WeeklyRecurrence")
@@ -247,7 +247,7 @@ def compute_next_run(recurrence: Optional[Dict], start_dt_str: Optional[str], en
                     if next_dt >= current_dt:
                         if end and next_date > end.date():
                             return "завершено"
-                        return next_dt.strftime("%d.%m.%Y в %H:%M")
+                        return next_dt.strftime("%d.%m.%Y %H:%M")
             current_date += timedelta(days=7)
         return "не найдено"
 
@@ -287,7 +287,7 @@ def compute_next_run(recurrence: Optional[Dict], start_dt_str: Optional[str], en
                             return "завершено"
                         if next_dt < start:
                             continue
-                        return next_dt.strftime("%d.%m.%Y в %H:%M")
+                        return next_dt.strftime("%d.%m.%Y %H:%M")
         return "не найдено"
 
     # 4. MonthlyRecurrence (по числам)
@@ -323,7 +323,7 @@ def compute_next_run(recurrence: Optional[Dict], start_dt_str: Optional[str], en
                             next_dt = datetime.combine(candidate, datetime.min.time().replace(hour=run_hour, minute=run_minute))
                             if end and candidate > end.date():
                                 return "завершено"
-                            return next_dt.strftime("%d.%m.%Y в %H:%M")
+                            return next_dt.strftime("%d.%m.%Y %H:%M")
             # переходим к следующему году
             current_date = current_date.replace(year=current_date.year + 1, month=1, day=1)
         return "не найдено"
@@ -334,13 +334,13 @@ def compute_next_run(recurrence: Optional[Dict], start_dt_str: Optional[str], en
         interval = minute.get("MinutesInterval", 1)
         delta_minutes = (current_dt - start).total_seconds() // 60
         if delta_minutes < 0:
-            return start.strftime("%d.%m.%Y в %H:%M")
+            return start.strftime("%d.%m.%Y %H:%M")
         else:
             cycles = (delta_minutes // interval) + 1
             next_run = start + timedelta(minutes=cycles * interval)
             if end and next_run > end:
                 return "завершено"
-            return next_run.strftime("%d.%m.%Y в %H:%M")
+            return next_run.strftime("%d.%m.%Y %H:%M")
     return "нестандартное расписание"
 
 

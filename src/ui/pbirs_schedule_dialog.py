@@ -22,6 +22,10 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from src.ui.widgets.dialogs import (
+    install_shortcuts, make_hint, make_title, style_button,
+)
+
 # Дни недели для PBIRS API
 DAY_NAMES_API = [
     "Sunday",
@@ -65,12 +69,18 @@ class PBIRSScheduleDialog(QDialog):
             self.setWindowTitle(f"Изменение расписания — {report_name}")
         else:
             self.setWindowTitle(f"Создание расписания — {report_name}")
-        self.setFixedSize(400, 400)
+        self.setFixedSize(420, 470)
 
         self._day_checks: Dict[str, QCheckBox] = {}
         self._result_data: Optional[Dict[str, Any]] = None
 
         root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(10)
+        root.addWidget(make_title(
+            "Изменение расписания" if initial_plan else "Новое расписание"
+        ))
+        root.addWidget(make_hint(report_name))
 
         # --- Название расписания ---
         name_label = QLabel("Название расписания:")
@@ -121,25 +131,27 @@ class PBIRSScheduleDialog(QDialog):
         root.addWidget(time_group)
 
         # --- Подсказка ---
-        hint_label = QLabel(
-            "Для более гибкой настройки расписания\n"
-            "(например, ежемесячно, по несколько раз в день)\n"
+        hint_label = make_hint(
+            "Для более гибкой настройки расписания "
+            "(например, ежемесячно, по несколько раз в день) "
             "используйте веб-интерфейс Power BI Report Server."
         )
-        hint_label.setWordWrap(True)
-        hint_label.setStyleSheet("color: #888; font-size: 11px;")
         root.addWidget(hint_label)
 
         # --- Кнопки ---
         btn_layout = QHBoxLayout()
-        create_btn = QPushButton("Сохранить" if initial_plan else "Создать расписание")
-        create_btn.clicked.connect(self._on_create)
-        cancel_btn = QPushButton("Отмена")
+        cancel_btn = style_button(QPushButton("Отмена"), "secondary")
         cancel_btn.clicked.connect(self.reject)
-        btn_layout.addWidget(create_btn)
+        create_btn = style_button(QPushButton(
+            "Сохранить" if initial_plan else "Создать расписание"
+        ), "primary")
+        create_btn.setDefault(True)
+        create_btn.clicked.connect(self._on_create)
         btn_layout.addStretch()
         btn_layout.addWidget(cancel_btn)
+        btn_layout.addWidget(create_btn)
         root.addLayout(btn_layout)
+        install_shortcuts(self, on_save=self._on_create, on_cancel=self.reject)
 
         # --- Подключаем переключение видимости ---
         self._rb_daily.toggled.connect(self._on_period_type_changed)

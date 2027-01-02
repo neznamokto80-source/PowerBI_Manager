@@ -13,18 +13,17 @@ import sys
 # Добавляем текущую директорию в путь для импорта src
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from src.utils.app_paths import is_frozen, log_file_path
+from src.utils.app_paths import is_frozen
 from src.utils.log_mask import SecretMaskFilter
+from src.utils.log_handler import SQLiteLogHandler
 
 
 def setup_logging():
-    """Лог пишется в каталог данных пользователя. Консоль — только не для exe."""
+    """Лог пишется в общую базу SQLite. Консоль — только не для exe."""
     handlers = []
     try:
-        path = log_file_path()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        handlers.append(logging.FileHandler(path, encoding='utf-8'))
-    except OSError:
+        handlers.append(SQLiteLogHandler())
+    except Exception:  # noqa: BLE001
         pass
     if not is_frozen():
         handlers.append(logging.StreamHandler())

@@ -21,7 +21,8 @@ def generate_documentation(pbit_path: str,
                            output_dir: Optional[str] = None,
                            basename: Optional[str] = None,
                            formats: Iterable[str] = ("html",),
-                           focus: str = "") -> Dict[str, Any]:
+                           focus: str = "",
+                           output_filename: Optional[str] = None) -> Dict[str, Any]:
     """
     Создаёт FSD-документ по шаблону .pbit или отчёту .pbix.
 
@@ -38,7 +39,8 @@ def generate_documentation(pbit_path: str,
     Исключение PbitParseError — если файл не .pbit/.pbix или повреждён.
     """
     return generate_fsd(pbit_path, output_dir=output_dir,
-                        basename=basename, focus=focus)
+                        basename=basename, focus=focus,
+                        output_filename=output_filename)
 
 
 __all__ = ["generate_documentation"]

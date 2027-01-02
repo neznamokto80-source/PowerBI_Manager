@@ -16,6 +16,10 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QFont
 
+from src.ui.widgets.dialogs import (
+    install_shortcuts, make_title, style_button,
+)
+
 DAY_LABELS_RU = [
     "Воскресенье", "Понедельник", "Вторник", "Среда",
     "Четверг", "Пятница", "Суббота"
@@ -58,6 +62,10 @@ class DatasetDetailsDialog(QDialog):
 
         # Создаем layout
         main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(18, 16, 18, 16)
+        main_layout.addWidget(make_title(
+            f"Детали датасета: {dataset.get('name', 'Без имени')}"
+        ))
 
         # Блок информации о датасете (два столбца)
         self._create_info_block(main_layout)
@@ -69,9 +77,10 @@ class DatasetDetailsDialog(QDialog):
         self._create_management_buttons(main_layout)
 
         # Кнопки диалога (Закрыть)
-        close_btn = QPushButton("Закрыть")
+        close_btn = style_button(QPushButton("Закрыть"), "secondary")
         close_btn.clicked.connect(self.accept)
-        main_layout.addWidget(close_btn, alignment=Qt.AlignCenter)
+        main_layout.addWidget(close_btn, alignment=Qt.AlignRight)
+        install_shortcuts(self, on_cancel=self.reject)
 
         # Загружаем данные расписания в UI
         self._load_schedule_to_ui()
@@ -180,19 +189,23 @@ class DatasetDetailsDialog(QDialog):
             details_parts = []
             if end_time:
                 try:
+                    from src.utils.ru_labels import ru_status, ru_type
                     utc_dt = datetime.fromisoformat(end_time.replace('Z', '+00:00'))
-                    local_dt = utc_dt + timedelta(hours=5)
+                    local_dt = (utc_dt.astimezone() if utc_dt.tzinfo is not None
+                                else utc_dt.astimezone())
                     local_dt_rounded = local_dt.replace(second=0, microsecond=0)
-                    formatted = local_dt_rounded.strftime('%d.%m.%Y, %H:%M')
-                    details_parts.append(f'Время: {formatted} (Екатеринбург)')
+                    formatted = local_dt_rounded.strftime('%d.%m.%Y %H:%M')
+                    details_parts.append(f'Время: {formatted} (местное время)')
                     # Обновляем last_refresh для отображения в основном поле
                     last_refresh = formatted
                 except Exception:
                     details_parts.append(f'Время: {end_time}')
             if refresh_status:
-                details_parts.append(f'Статус: {refresh_status}')
+                from src.utils.ru_labels import ru_status
+                details_parts.append(f'Статус: {ru_status(refresh_status)}')
             if refresh_type:
-                details_parts.append(f'Тип: {refresh_type}')
+                from src.utils.ru_labels import ru_type
+                details_parts.append(f'Тип: {ru_type(refresh_type)}')
             if refresh_duration is not None:
                 details_parts.append(f'Время работы: {format_duration(refresh_duration)}')
             base_details = '; '.join(details_parts)
@@ -241,7 +254,8 @@ class DatasetDetailsDialog(QDialog):
         """Создает блок управления расписанием (дни, время, настройки)."""
         group = QGroupBox("Управление расписанием")
         group.setVisible(True)
-        schedule_layout = QHBoxLayout()
+        schedule_layout = QVBoxLayout()
+        top_row = QHBoxLayout()
 
         # Дни недели
         days_group = QGroupBox("Дни недели")
@@ -255,10 +269,11 @@ class DatasetDetailsDialog(QDialog):
             col = 0 if i < 4 else 1
             days_layout.addWidget(cb, row, col)
         days_group.setLayout(days_layout)
-        schedule_layout.addWidget(days_group)
+        top_row.addWidget(days_group)
 
         # Время срабатывания
-        times_group = QGroupBox("Время срабатывания (локальное время выбранного пояса)")
+        times_group = QGroupBox("Время срабатывания")
+        times_group.setToolTip("Локальное время выбранного часового пояса")
         times_layout = QHBoxLayout()  # Горизонтальный layout: список слева, управление справа
         
         # Список времени в две колонки по 6 строк
@@ -267,7 +282,7 @@ class DatasetDetailsDialog(QDialog):
         self.schedule_times_list.setFlow(QListWidget.Flow.LeftToRight)
         self.schedule_times_list.setWrapping(True)
         self.schedule_times_list.setGridSize(QSize(80, 25))
-        self.schedule_times_list.setFixedHeight(180)  # 6 строк * 30 высота
+        self.schedule_times_list.setFixedHeight(140)
         self.schedule_times_list.setFixedWidth(180)   # 2 колонки * 80 ширина + отступы
         times_layout.addWidget(self.schedule_times_list, 2)  # растягиваем
         
@@ -289,11 +304,11 @@ class DatasetDetailsDialog(QDialog):
         time_edit_layout.addLayout(hours_minutes_layout)
         
         # Кнопки
-        self.schedule_add_time_btn = QPushButton("Добавить время")
+        self.schedule_add_time_btn = style_button(QPushButton("Добавить время"), "secondary")
         self.schedule_add_time_btn.clicked.connect(self._add_schedule_time)
         time_edit_layout.addWidget(self.schedule_add_time_btn)
         
-        self.schedule_remove_time_btn = QPushButton("Удалить выбранное")
+        self.schedule_remove_time_btn = style_button(QPushButton("Удалить выбранное"), "secondary")
         self.schedule_remove_time_btn.clicked.connect(self._remove_schedule_time)
         time_edit_layout.addWidget(self.schedule_remove_time_btn)
         
@@ -301,7 +316,8 @@ class DatasetDetailsDialog(QDialog):
         times_layout.addWidget(time_edit_panel, 1)
         
         times_group.setLayout(times_layout)
-        schedule_layout.addWidget(times_group)
+        top_row.addWidget(times_group, 1)
+        schedule_layout.addLayout(top_row)
 
         # Настройки расписания (часовой пояс, уведомления, кнопки)
         settings_group = QGroupBox("Настройки расписания")
@@ -331,9 +347,9 @@ class DatasetDetailsDialog(QDialog):
         
         # Кнопки сохранения/удаления
         schedule_buttons_layout = QHBoxLayout()
-        self.schedule_save_btn = QPushButton("Сохранить расписание")
+        self.schedule_save_btn = style_button(QPushButton("Сохранить расписание"), "primary")
         self.schedule_save_btn.clicked.connect(self._save_schedule)
-        self.schedule_delete_btn = QPushButton("Удалить расписание")
+        self.schedule_delete_btn = style_button(QPushButton("Удалить расписание"), "secondary")
         self.schedule_delete_btn.clicked.connect(self._delete_schedule)
         schedule_buttons_layout.addWidget(self.schedule_save_btn)
         schedule_buttons_layout.addWidget(self.schedule_delete_btn)
@@ -350,15 +366,15 @@ class DatasetDetailsDialog(QDialog):
         """Создает кнопки управления датасетом (включить/отключить/обновить)."""
         button_layout = QHBoxLayout()
         
-        self.enable_btn = QPushButton("Включить обновление")
+        self.enable_btn = style_button(QPushButton("Включить обновление"), "secondary")
         self.enable_btn.clicked.connect(self._enable_auto_refresh)
         button_layout.addWidget(self.enable_btn)
         
-        self.disable_btn = QPushButton("Отключить обновление")
+        self.disable_btn = style_button(QPushButton("Отключить обновление"), "secondary")
         self.disable_btn.clicked.connect(self._disable_auto_refresh)
         button_layout.addWidget(self.disable_btn)
         
-        self.manual_refresh_btn = QPushButton("Запустить обновление")
+        self.manual_refresh_btn = style_button(QPushButton("Запустить обновление"), "primary")
         self.manual_refresh_btn.clicked.connect(self._trigger_manual_refresh)
         button_layout.addWidget(self.manual_refresh_btn)
         

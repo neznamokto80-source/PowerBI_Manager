@@ -60,6 +60,7 @@ AVATAR_RADIUS = 18
 README_FILE = "README.md"
 CHANGELOG_FILE = "CHANGELOG.md"
 PBIRS_GUIDE_FILE = os.path.join("docs", "PBIRS_GUIDE.md")
+DOCUMENTATION_GUIDE_FILE = os.path.join("docs", "DOCUMENTATION_GUIDE.md")
 
 def _help_css(theme_id: str) -> str:
     """CSS документа справки из палитры дизайн-системы."""
@@ -293,12 +294,16 @@ class HelpDialog(QDialog):
         self.pbirs_text = self._create_browser()
         self.tabs.addTab(self.pbirs_text, "PBIRS")
 
+        self.documentation_text = self._create_browser()
+        self.tabs.addTab(self.documentation_text, "Документация")
+
         self.tabs.addTab(self._create_developer_tab(), "Разработчик")
         layout.addWidget(self.tabs, 1)
 
         self._show_file(self.readme_text, README_FILE)
         self._show_file(self.changelog_text, CHANGELOG_FILE)
         self._show_file(self.pbirs_text, PBIRS_GUIDE_FILE)
+        self._show_file(self.documentation_text, DOCUMENTATION_GUIDE_FILE)
 
     def _check_updates(self) -> None:
         """Проверяет новую версию на GitHub в фоновом потоке."""

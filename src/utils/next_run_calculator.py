@@ -204,7 +204,7 @@ def format_next_run_display(next_run: Optional[datetime]) -> str:
         return f"{day_name}, {next_run.strftime('%H:%M')}"
     
     # Если дальше чем через неделю
-    return f"{next_run.strftime('%d.%m.%Y, %H:%M')}"
+    return f"{next_run.strftime('%d.%m.%Y %H:%M')}"
 
 
 def get_next_run_display_string(

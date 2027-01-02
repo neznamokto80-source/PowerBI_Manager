@@ -49,7 +49,7 @@ QToolTip, QLabel#tooltip {
 /* ------------------------------------------------------------------ */
 #sidebar {
     background-color: $sidebar;
-    border-right: 1px solid $sidebar_border;
+    border: none;
 }
 #sidebar QWidget {
     background-color: transparent;
@@ -162,6 +162,60 @@ QLabel#section_title {
 }
 QLabel#hint, QLabel#muted {
     color: $muted_text;
+}
+QLabel#dialog_title {
+    color: $text;
+    font-size: 16px;
+    font-weight: 600;
+}
+QLabel#dialog_hint {
+    color: $muted_text;
+    font-size: 12px;
+}
+QToolButton#section_toggle {
+    color: $text;
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid $border;
+    padding: 4px 6px;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+}
+QToolButton#section_toggle:hover {
+    background-color: $surface_2;
+}
+QLabel#group_title {
+    color: $text;
+    font-size: 13px;
+    font-weight: 600;
+    border-bottom: 1px solid $border;
+    padding-bottom: 4px;
+}
+QToolButton#eye_btn {
+    background: transparent;
+    border: none;
+    padding: 2px;
+}
+QToolButton#eye_btn:hover {
+    background-color: $hover;
+    border-radius: 4px;
+}
+QWidget#top_toolbar {
+    background-color: $toolbar_bg;
+    border: none;
+}
+QFrame#toolbar_divider {
+    background-color: $border_strong;
+    border: none;
+    min-height: 1px;
+    max-height: 1px;
+}
+QFrame#mode_switch {
+    background-color: $surface_2;
+    border: 1px solid $border;
+    border-radius: $radius_md;
+    padding: 2px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -513,6 +567,35 @@ QTreeView::indicator:disabled, QTreeWidget::indicator:disabled {
 }
 QListWidget::item, QListView::item {
     padding: 4px 6px;
+}
+
+/* Меню разделов настроек и прокрутка */
+QListWidget#settings_nav {
+    background-color: $sidebar;
+    border: 1px solid $border;
+    border-radius: $radius_lg;
+    padding: 6px;
+    font-size: 14px;
+    outline: none;
+}
+QListWidget#settings_nav::item {
+    padding: 8px 10px;
+    margin: 1px 0;
+    border-radius: $radius_md;
+}
+QListWidget#settings_nav::item:hover {
+    background-color: $hover;
+}
+QListWidget#settings_nav::item:selected {
+    background-color: $selected;
+    color: $selected_text;
+}
+QScrollArea#settings_scroll {
+    border: none;
+    background: transparent;
+}
+QScrollArea#settings_scroll > QWidget > QWidget {
+    background: transparent;
 }
 
 /* ------------------------------------------------------------------ */

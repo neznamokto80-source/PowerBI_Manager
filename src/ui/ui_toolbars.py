@@ -4,7 +4,7 @@
 Модуль панелей инструментов пользовательского интерфейса.
 """
 
-from PyQt5.QtWidgets import QToolBar, QWidget, QHBoxLayout, QLabel, QAction
+from PyQt5.QtWidgets import QWidget, QFrame, QHBoxLayout, QLabel
 from PyQt5.QtCore import Qt
 
 from .widgets import create_button
@@ -28,39 +28,20 @@ class UIToolbars:
         theme = getattr(self.main, 'current_theme', 'Тёмная')
         return get_icon(name, ThemeColors.get_icon_color(theme))
 
-    def create_toolbar(self):
-        """Создает панель инструментов."""
-        toolbar = QToolBar("Основные инструменты")
-        self.main.addToolBar(toolbar)
-
-        connect_cloud_action = QAction(self._icon('cloud'), "Подключить Power BI Service (облако)", self.main)
-        connect_cloud_action.triggered.connect(self.main.connect_to_powerbi)
-        toolbar.addAction(connect_cloud_action)
-
-        connect_server_action = QAction(self._icon('server'), "Подключить Power BI Report Server", self.main)
-        connect_server_action.triggered.connect(self.main.connect_to_powerbi_report_server)
-        toolbar.addAction(connect_server_action)
-
-        toolbar.addSeparator()
-
-        refresh_action = QAction(self._icon('refresh'), "Обновить данные", self.main)
-        refresh_action.triggered.connect(self.main.refresh_data)
-        toolbar.addAction(refresh_action)
-
-        toolbar.addSeparator()
-
-        help_action = QAction(self._icon('help'), "Справка", self.main)
-        help_action.triggered.connect(self.main.show_help)
-        toolbar.addAction(help_action)
-
-        return toolbar
-
     def create_button_panel(self):
         """Создает панель с отдельными кнопками (замена панели инструментов)."""
         panel = QWidget()
+        panel.setObjectName("top_toolbar")
         layout = QHBoxLayout(panel)
-        layout.setContentsMargins(16, 8, 16, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # Левая часть шапки: кнопка боковой панели и переключатель режима.
+        left_box = QWidget()
+        left_box.setObjectName("toolbar_left_box")
+        left_layout = QHBoxLayout(left_box)
+        left_layout.setContentsMargins(16, 8, 8, 8)
+        left_layout.setSpacing(8)
 
         self.main.action_buttons = []
 
@@ -75,9 +56,15 @@ class UIToolbars:
         )
         sidebar_btn.setFixedWidth(40)
         self.main.sidebar_toggle_btn = sidebar_btn
-        layout.addWidget(sidebar_btn)
+        left_layout.addWidget(sidebar_btn)
 
-        # Кнопка "Подключить Power BI Service (облако)" — выбранный режим подсвечен
+        # Переключатель режима: «Облако» и «Сервер» в одной группе
+        mode_frame = QFrame()
+        mode_frame.setObjectName("mode_switch")
+        mode_layout = QHBoxLayout(mode_frame)
+        mode_layout.setContentsMargins(2, 2, 2, 2)
+        mode_layout.setSpacing(2)
+
         connect_cloud_btn = create_button(
             "Облако",
             tooltip="Режим Power BI Service (облако)",
@@ -88,7 +75,7 @@ class UIToolbars:
         )
         connect_cloud_btn.setCheckable(True)
         self.main.connect_cloud_btn = connect_cloud_btn
-        layout.addWidget(connect_cloud_btn)
+        mode_layout.addWidget(connect_cloud_btn)
         self.main.action_buttons.append(connect_cloud_btn)
 
         # Кнопка "Подключить Power BI Report Server" — выбранный режим подсвечен
@@ -102,35 +89,24 @@ class UIToolbars:
         )
         connect_server_btn.setCheckable(True)
         self.main.connect_server_btn = connect_server_btn
-        layout.addWidget(connect_server_btn)
+        mode_layout.addWidget(connect_server_btn)
         self.main.action_buttons.append(connect_server_btn)
+        left_layout.addWidget(mode_frame)
+        left_layout.addStretch()
+        layout.addWidget(left_box)
 
-        # Кнопка "Обновить"
-        refresh_btn = create_button(
-            "Обновить",
-            tooltip="Обновить данные (F5)",
-            callback=self.main.refresh_data,
-            style="secondary",
-            fixed_height=36,
-            icon=self._icon('refresh'),
-        )
-        self.main.refresh_btn = refresh_btn
-        layout.addWidget(refresh_btn)
-        self.main.action_buttons.append(refresh_btn)
-
-        # Подсказка текущего шага работы
-        self.main.workflow_label = QLabel("Шаг 1: подключитесь к облаку или серверу")
-        self.main.workflow_label.setObjectName("subtitle")
-        self.main.workflow_label.setToolTip(
-            "Порядок работы: подключение → выбор → действие"
-        )
-        layout.addWidget(self.main.workflow_label)
+        right_box = QWidget()
+        right_box.setObjectName("toolbar_right_box")
+        right_layout = QHBoxLayout(right_box)
+        right_layout.setContentsMargins(8, 8, 16, 8)
+        right_layout.setSpacing(8)
+        layout.addWidget(right_box, 1)
 
         # Ход фоновой задачи и наблюдения за обновлением (скрыт, пока нет работы)
         self.main.task_progress_label = QLabel("")
         self.main.task_progress_label.setObjectName("subtitle")
         self.main.task_progress_label.setVisible(False)
-        layout.addWidget(self.main.task_progress_label)
+        right_layout.addWidget(self.main.task_progress_label)
 
         self.main.task_cancel_btn = create_button(
             "Отменить",
@@ -140,10 +116,23 @@ class UIToolbars:
             fixed_height=32,
         )
         self.main.task_cancel_btn.setVisible(False)
-        layout.addWidget(self.main.task_cancel_btn)
+        right_layout.addWidget(self.main.task_cancel_btn)
 
         # Растягиваемое пространство между левыми и правыми кнопками
-        layout.addStretch()
+        right_layout.addStretch()
+
+        # Кнопка "Обновить" — справа, рядом с настройками
+        refresh_btn = create_button(
+            "Обновить",
+            tooltip="Обновить данные (F5)",
+            callback=self.main.refresh_data,
+            style="secondary",
+            fixed_height=36,
+            icon=self._icon('refresh'),
+        )
+        self.main.refresh_btn = refresh_btn
+        right_layout.addWidget(refresh_btn)
+        self.main.action_buttons.append(refresh_btn)
 
         # Кнопка "Настройки"
         settings_btn = create_button(
@@ -154,55 +143,44 @@ class UIToolbars:
             fixed_height=36,
             icon=self._icon('settings'),
         )
-        layout.addWidget(settings_btn)
+        right_layout.addWidget(settings_btn)
         self.main.action_buttons.append(settings_btn)
 
-        # Кнопка "Тестовые данные"
-        test_data_btn = create_button(
-            "Тестовые данные",
-            tooltip="Загрузить демонстрационные данные",
-            callback=self.main.load_test_data,
+        # Редкие команды в меню «Ещё ▾», чтобы панель не обрезалась
+        more_btn = create_button(
+            "Ещё ▾",
+            tooltip="Дополнительные команды",
+            callback=lambda: self._show_more_menu(more_btn),
             style="secondary",
             fixed_height=36,
-            icon=self._icon('test'),
         )
-        layout.addWidget(test_data_btn)
-        self.main.action_buttons.append(test_data_btn)
-
-        # Кнопка "Копировать в Excel"
-        copy_excel_btn = create_button(
-            "Копировать в Excel",
-            tooltip="Скопировать содержимое активной вкладки результатов в буфер обмена (вставка в Excel)",
-            callback=self.main.copy_active_table_to_excel,
-            style="secondary",
-            fixed_height=36,
-            icon=self._icon('copy'),
-        )
-        layout.addWidget(copy_excel_btn)
-        self.main.action_buttons.append(copy_excel_btn)
-
-        # Кнопка "Документация"
-        docs_btn = create_button(
-            "Документация",
-            tooltip="Создать документацию (Markdown, HTML) из шаблона .pbit",
-            callback=lambda: self.main.show_pbit_documentation(),
-            style="secondary",
-            fixed_height=36,
-            icon=self._icon('report'),
-        )
-        layout.addWidget(docs_btn)
-        self.main.action_buttons.append(docs_btn)
-
-        # Кнопка "Справка"
-        help_btn = create_button(
-            "Справка",
-            tooltip="Краткая справка по работе с программой",
-            callback=self.main.show_help,
-            style="secondary",
-            fixed_height=36,
-            icon=self._icon('help'),
-        )
-        layout.addWidget(help_btn)
-        self.main.action_buttons.append(help_btn)
+        self.main.more_btn = more_btn
+        right_layout.addWidget(more_btn)
+        self.main.action_buttons.append(more_btn)
 
         return panel
+
+    def _show_more_menu(self, button):
+        """Показывает меню редких команд под кнопкой «Ещё ▾»."""
+        from PyQt5.QtWidgets import QMenu
+        from PyQt5.QtGui import QIcon
+
+        menu = QMenu(button)
+        items = (
+            ("Тестовые данные", "Загрузить демонстрационные данные",
+             self.main.load_test_data, 'test'),
+            ("Копировать для Excel",
+             "Скопировать таблицу в буфер обмена; вставьте её в Excel как таблицу",
+             self.main.copy_active_table_to_excel, 'copy'),
+            ("Документировать отчёт",
+             "Создать документацию (HTML) по шаблону .pbit",
+             lambda: self.main.show_pbit_documentation(), 'report'),
+            ("Справка", "Краткая справка по работе с программой",
+             self.main.show_help, 'help'),
+        )
+        for text, tip, callback, icon_name in items:
+            action = menu.addAction(self._icon(icon_name), text)
+            action.setToolTip(tip)
+            action.triggered.connect(callback)
+        pos = button.mapToGlobal(button.rect().bottomLeft())
+        menu.exec_(pos)

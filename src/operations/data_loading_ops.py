@@ -19,6 +19,52 @@ from src.utils.background import CancelToken, run_in_background
 
 logger = logging.getLogger(__name__)
 
+_WINDOWS_TZ_OFFSETS = {
+    'utc': 0,
+    'gmt standard time': 0,
+    'w. europe standard time': 1,
+    'central european standard time': 1,
+    'russian standard time': 3,
+    'ekaterinburg standard time': 5,
+    'central asia standard time': 6,
+    'eastern standard time': -5,
+    'pacific standard time': -8,
+}
+
+
+def _system_offset_hours() -> int:
+    """Смещение местного часового пояса системы относительно UTC."""
+    offset = datetime.now().astimezone().utcoffset()
+    if offset is None:
+        return 0
+    return int(round(offset.total_seconds() / 3600))
+
+
+def _timezone_id_offset(tz_value) -> int:
+    """Смещение часового пояса из идентификатора Windows или строки UTC+HH:MM."""
+    text = str(tz_value or '').strip()
+    if not text:
+        return _system_offset_hours()
+    mapped = _WINDOWS_TZ_OFFSETS.get(text.casefold())
+    if mapped is not None:
+        return mapped
+    upper = text.upper().replace('GMT', 'UTC')
+    if upper.startswith('UTC'):
+        tail = upper[3:].strip()
+        sign = 1
+        if tail.startswith('-'):
+            sign = -1
+            tail = tail[1:]
+        elif tail.startswith('+'):
+            tail = tail[1:]
+        if tail:
+            try:
+                hours = float(tail.split(':')[0])
+                return int(sign * hours)
+            except ValueError:
+                pass
+    return _system_offset_hours()
+
 
 class DataLoadingMethods(BaseOperations):
     """Методы для загрузки данных из Power BI."""
@@ -57,10 +103,14 @@ class DataLoadingMethods(BaseOperations):
             # Пытаемся вычислить следующее обновление, если есть времена
             times = refresh_schedule.get('times', []) if isinstance(refresh_schedule, dict) else []
             if enabled is True and times:
-                # Конвертируем из UTC+6 в UTC+5 (Екатеринбург)
-                from_offset = 6
-                to_offset = 5
-                schedule_times_local = self._convert_schedule_times(times, from_offset, to_offset)
+                # Переводим время расписания в местный часовой пояс системы
+                from_offset = _timezone_id_offset(
+                    refresh_schedule.get('localTimeZoneId', '')
+                )
+                to_offset = _system_offset_hours()
+                schedule_times_local = self._convert_schedule_times(
+                    times, from_offset, to_offset
+                )
                 current_time = datetime.now()
                 next_refresh_dt = self._calculate_next_refresh(schedule_times_local, current_time)
                 if next_refresh_dt:
@@ -100,6 +150,7 @@ class DataLoadingMethods(BaseOperations):
                 mw.client.clear_cache()
         except Exception:
             pass
+        ctx = self._capture_refresh_context()
         token = CancelToken()
         mw.log_message("Обновление данных...")
         mw.status_bar.showMessage("Обновление данных...")
@@ -126,6 +177,7 @@ class DataLoadingMethods(BaseOperations):
                     self._apply_pbirs_reports_bg(payload)
                 else:
                     self._apply_service_datasets_bg(payload)
+                self._restore_refresh_context(ctx)
             except Exception as exc:
                 self._on_refresh_error(exc)
             finally:
@@ -148,6 +200,59 @@ class DataLoadingMethods(BaseOperations):
             mw, task, done, fail, on_progress=on_progress,
             cancellable=True, on_cancelled=cancelled,
         )
+
+    def _capture_refresh_context(self):
+        """Запоминает выбранную папку и строку перед обновлением."""
+        mw = self.main_window
+        ctx = {
+            'folder': mw.workspace_combo.currentText()
+            if hasattr(mw, 'workspace_combo') else '',
+            'dataset_name': '',
+            'report_id': '',
+            'report_name': '',
+        }
+        dataset = getattr(mw, 'current_dataset', None)
+        if isinstance(dataset, dict):
+            ctx['dataset_name'] = str(dataset.get('name', '') or '')
+        report = getattr(mw, 'current_pbirs_report', None)
+        if isinstance(report, dict):
+            ctx['report_id'] = str(report.get('Id', '') or '')
+            ctx['report_name'] = str(report.get('Name', '') or '')
+        return ctx
+
+    def _restore_refresh_context(self, ctx):
+        """Восстанавливает выбранную папку и строку после обновления."""
+        if not ctx:
+            return
+        mw = self.main_window
+        from PyQt5.QtCore import Qt
+        combo = getattr(mw, 'workspace_combo', None)
+        folder = ctx.get('folder')
+        if combo is not None and folder:
+            idx = combo.findText(folder)
+            if idx >= 0 and combo.currentIndex() != idx:
+                combo.setCurrentIndex(idx)
+        table = getattr(mw, 'dataset_table', None)
+        name = ctx.get('dataset_name')
+        if table is not None and name and hasattr(mw, '_select_dataset_row'):
+            for row in range(table.rowCount()):
+                item = table.item(row, 1)
+                if item is not None and item.text() == name:
+                    table.selectRow(row)
+                    mw._select_dataset_row(row)
+                    break
+        reports_table = getattr(mw, 'pbirs_reports_table', None)
+        if reports_table is not None and (ctx.get('report_id') or ctx.get('report_name')):
+            for row in range(reports_table.rowCount()):
+                item = reports_table.item(row, 2)
+                report = item.data(Qt.UserRole) if item is not None else None
+                if not isinstance(report, dict):
+                    continue
+                if ((ctx.get('report_id') and str(report.get('Id', '')) == ctx['report_id'])
+                        or item.text() == ctx.get('report_name')):
+                    reports_table.selectRow(row)
+                    mw.current_pbirs_report = report
+                    break
 
     def _finish_refresh_bg(self):
         mw = self.main_window
@@ -183,6 +288,9 @@ class DataLoadingMethods(BaseOperations):
         mw.log_message(f"✓ Загружено датасетов: {len(datasets)}")
         self.update_stats(datasets)
         mw.apply_filters()
+        doc_tab = getattr(mw, 'documentation_tab', None)
+        if doc_tab is not None:
+            doc_tab.refresh_sources()
         if mw.current_dataset:
             mw.update_dataset_details(mw.current_dataset)
         mw.status_bar.showMessage("Данные обновлены", 3000)
@@ -197,14 +305,29 @@ class DataLoadingMethods(BaseOperations):
         report(20, "Загрузка отчётов PBIRS")
         reports = mw.client.get_extended_reports(include_ssrs=True)
         token.raise_if_cancelled()
-        return reports
+        folder_items = []
+        if hasattr(mw.client, 'get_folders'):
+            report(80, "Загрузка структуры папок PBIRS")
+            try:
+                folder_items = mw.client.get_folders() or []
+            except Exception as exc:
+                mw.log_message(f"⚠ Не удалось загрузить список папок PBIRS: {exc}")
+        token.raise_if_cancelled()
+        return (reports, folder_items)
 
-    def _apply_pbirs_reports_bg(self, reports):
+    def _apply_pbirs_reports_bg(self, payload):
         mw = self.main_window
+        if isinstance(payload, tuple) and len(payload) == 2:
+            reports, folder_items = payload
+        else:
+            reports, folder_items = payload, None
         if hasattr(mw, 'load_pbirs_reports'):
-            mw.load_pbirs_reports(reports)
+            mw.load_pbirs_reports(reports, folder_items)
         if hasattr(mw, 'apply_filters'):
             mw.apply_filters()
+        doc_tab = getattr(mw, 'documentation_tab', None)
+        if doc_tab is not None:
+            doc_tab.refresh_sources()
         count = len(getattr(mw, 'pbirs_reports', []) or [])
         mw.status_bar.showMessage("Данные PBIRS обновлены", 3000)
         mw.log_message("✓ Данные PBIRS обновлены")
@@ -355,8 +478,39 @@ class DataLoadingMethods(BaseOperations):
 
             if mw.current_mode == 'server':
                 from src.utils.pbirs_data_enricher import enrich_reports_list
+                from src.utils.pbirs_formatter import format_datetime
                 reports = enrich_reports_list(generate_demo_pbirs_reports())
                 mw.pbirs_reports = reports
+                # Строим данные источников, чтобы демо-режим заполнял вкладку «Источники»
+                sources_data = []
+                for report in reports:
+                    for ds in report.get('DataSourcesList', []) or []:
+                        if ds is None:
+                            continue
+                        data_model = ds.get('DataModelDataSource', {}) or {}
+                        username = data_model.get('Username', '') if isinstance(data_model, dict) else ''
+                        kind = data_model.get('Kind', '') if isinstance(data_model, dict) else ''
+                        created_raw = ds.get('CreatedDate', '')
+                        modified_raw = ds.get('ModifiedDate', '')
+                        sources_data.append({
+                            'Folder': report.get('FolderDisplay', '/'),
+                            'ReportName': report.get('Name', 'Без имени'),
+                            'ReportId': report.get('Id', ''),
+                            'DataSource': ds.get('Name', 'Без имени'),
+                            'ConnectionString': ds.get('ConnectionString', ''),
+                            'DataSourceType': ds.get('DataSourceType', 'Unknown'),
+                            'Username': username,
+                            'Kind': kind,
+                            'CreatedDate': created_raw,
+                            'CreatedDateFormatted': format_datetime(created_raw) if created_raw else '',
+                            'ModifiedDate': modified_raw,
+                            'ModifiedDateFormatted': format_datetime(modified_raw) if modified_raw else '',
+                            'NextRunDisplay': report.get(
+                                'NextRunDisplayDetailed',
+                                report.get('NextRunDisplay', 'Не запланировано'),
+                            ),
+                        })
+                mw.pbirs_sources_data = sources_data
                 folders = mw.pbirs_operations._extract_folders_from_reports(reports)
                 mw.pbirs_folders = folders
                 if hasattr(mw, 'update_folders_combo'):
@@ -427,6 +581,8 @@ class DataLoadingMethods(BaseOperations):
             # Преобразуем статус "unknown" в "в процессе обновления" для отображения
             if status.lower() == 'unknown':
                 status = 'в процессе обновления'
+            from src.utils.ru_labels import ru_status
+            status = ru_status(status)
             last_refresh = ds.get('lastRefreshTime', 'никогда')
             # ========== ИСПРАВЛЕНИЕ: теперь nextRefreshTime уже обогащён ==========
             next_refresh = ds.get('nextRefreshTime', 'не запланировано')
@@ -519,7 +675,9 @@ class DataLoadingMethods(BaseOperations):
         if count_label is not None:
             total_rows = len(cloud_object_rows(
                 getattr(self.main_window, 'datasets', []) or []))
-            count_label.setText(f"Показано {len(rows)} из {total_rows}")
+            count_label.setText(
+                f"Показано объектов: {len(rows)} из {total_rows}"
+            )
         stack = getattr(self.main_window, 'dataset_stack', None)
         if stack is not None:
             if rows:
@@ -619,24 +777,20 @@ class DataLoadingMethods(BaseOperations):
                 extract_refresh_error_details,
             )
             from src.utils.stats_calculator import format_duration
+            from src.utils.ru_labels import format_history_time, ru_status, ru_type
             duration_sec = extract_refresh_duration(entry)
             duration = (format_duration(duration_sec)
                         if duration_sec is not None else '—')
             error_details = extract_refresh_error_details(entry)
-            error_reason = (error_details.splitlines()[0]
-                            if error_details else '')
-            table.setItem(row, 0, QTableWidgetItem(str(start)))
-            table.setItem(row, 1, QTableWidgetItem(str(end)))
-            status_item = QTableWidgetItem(str(status))
+            table.setItem(row, 0, QTableWidgetItem(format_history_time(start)))
+            table.setItem(row, 1, QTableWidgetItem(format_history_time(end)))
+            status_text = ru_status(status)
+            status_item = QTableWidgetItem(status_text)
             status_item.setToolTip(build_status_tooltip(
-                status, error_details, duration_sec))
+                status_text, error_details, duration_sec))
             table.setItem(row, 2, status_item)
-            table.setItem(row, 3, QTableWidgetItem(str(rtype)))
+            table.setItem(row, 3, QTableWidgetItem(ru_type(rtype)))
             table.setItem(row, 4, QTableWidgetItem(str(duration)))
-            reason_item = QTableWidgetItem(error_reason)
-            if error_details:
-                reason_item.setToolTip(error_details)
-            table.setItem(row, 5, reason_item)
     
     def get_workspace_name(self, workspace_id):
         """Возвращает имя рабочей области по ID."""
@@ -675,18 +829,24 @@ class DataLoadingMethods(BaseOperations):
             timezone = refresh_schedule.get('localTimeZoneId', '')
 
             if days and times:
-                days_str = ', '.join(days) if isinstance(days, list) else str(days)
+                from src.utils.ru_labels import ru_timezone, ru_weekday
+                if isinstance(days, list):
+                    days_str = ', '.join(ru_weekday(d) for d in days)
+                else:
+                    days_str = ru_weekday(days)
                 times_str = ', '.join(times) if isinstance(times, list) else str(times)
                 schedule_text = f'Дни: {days_str}\nВремя: {times_str}'
                 if timezone:
-                    schedule_text += f'\nЧасовой пояс: {timezone}'
+                    schedule_text += f'\nЧасовой пояс: {ru_timezone(timezone)}'
                 if enabled is not None:
                     schedule_text += f'\nСтатус: {"Включено" if enabled else "Выключено"}'
 
-                from_offset = 6
-                to_offset = 5
-                schedule_times_local = self._convert_schedule_times(times, from_offset, to_offset)
-                schedule_text += f'\nВремя (Екатеринбург): {", ".join(schedule_times_local)}'
+                from_offset = _timezone_id_offset(timezone)
+                to_offset = _system_offset_hours()
+                schedule_times_local = self._convert_schedule_times(
+                    times, from_offset, to_offset
+                )
+                schedule_text += f'\nМестное время: {", ".join(schedule_times_local)}'
             else:
                 schedule_text = 'расписание не настроено'
         else:
@@ -711,10 +871,12 @@ class DataLoadingMethods(BaseOperations):
         dataset_id = dataset.get('id', 'N/A')
         workspace_id = dataset.get('workspaceId') or dataset.get('workspace_id', '')
         workspace_name = self.main_window.get_workspace_name(workspace_id)
+        from src.utils.ru_labels import ru_status, ru_type
         status = dataset.get('status', 'unknown')
         # Преобразуем статус "unknown" в "в процессе обновления" для отображения
         if status.lower() == 'unknown':
             status = 'в процессе обновления'
+        status = ru_status(status)
         last_refresh = dataset.get('lastRefreshTime', 'никогда')
         schedule_text, auto_refresh_status, next_refresh, enabled = (
             self.get_schedule_display_for_dataset(dataset)
@@ -739,25 +901,25 @@ class DataLoadingMethods(BaseOperations):
             
             details_parts = []
             if end_time:
-                # Конвертируем endTime из UTC в локальное время (Екатеринбург UTC+5)
+                # Переводим endTime в местный часовой пояс системы
                 try:
-                    # Парсим ISO строку
                     from datetime import datetime as dt
                     utc_dt = dt.fromisoformat(end_time.replace('Z', '+00:00'))
-                    # Добавляем 5 часов (UTC+5)
-                    local_dt = utc_dt + timedelta(hours=5)
-                    # Округляем до минут
-                    local_dt_rounded = local_dt.replace(second=0, microsecond=0)
-                    formatted = local_dt_rounded.strftime('%d.%m.%Y, %H:%M')
-                    details_parts.append(f'Время: {formatted} (Екатеринбург)')
+                    if utc_dt.tzinfo is None:
+                        utc_dt = utc_dt.replace(tzinfo=None).astimezone()
+                    else:
+                        utc_dt = utc_dt.astimezone()
+                    local_dt_rounded = utc_dt.replace(second=0, microsecond=0)
+                    formatted = local_dt_rounded.strftime('%d.%m.%Y %H:%M')
+                    details_parts.append(f'Время: {formatted} (местное время)')
                     # Обновляем last_refresh для отображения в основном поле
                     last_refresh = formatted
                 except Exception:
                     details_parts.append(f'Время: {end_time}')
             if refresh_status:
-                details_parts.append(f'Статус: {refresh_status}')
+                details_parts.append(f'Статус: {ru_status(refresh_status)}')
             if refresh_type:
-                details_parts.append(f'Тип: {refresh_type}')
+                details_parts.append(f'Тип: {ru_type(refresh_type)}')
             if refresh_duration is not None:
                 details_parts.append(f'Время работы: {format_duration(refresh_duration)}')
             base_details = '; '.join(details_parts)

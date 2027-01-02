@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
 )
 
 from src.ui.table_export import install_table_export
+from src.ui.widgets.dialogs import install_shortcuts, make_hint, make_title
 from src.utils.refresh_history import RefreshHistory
 
 _HEADERS = [
@@ -31,8 +32,13 @@ class LocalHistoryDialog(QDialog):
         self.resize(900, 560)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(8)
+
+        layout.addWidget(make_title("Локальная история обновлений"))
+        layout.addWidget(make_hint(
+            "Фильтры по датам, имени и статусу. Ctrl+S — показать записи, Esc — закрыть."
+        ))
 
         filters = QHBoxLayout()
         filters.setSpacing(8)
@@ -105,6 +111,7 @@ class LocalHistoryDialog(QDialog):
 
         self.name_edit.returnPressed.connect(self.reload)
         self.status_edit.returnPressed.connect(self.reload)
+        install_shortcuts(self, on_save=self.reload, on_cancel=self.reject)
         self.reload()
 
     def _filters(self):

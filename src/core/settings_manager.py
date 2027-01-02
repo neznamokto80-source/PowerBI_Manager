@@ -2,16 +2,15 @@
 # -*- coding: utf-8 -*-
 """
 Хранилище настроек приложения.
-Настройки хранятся в JSON-файле в профиле пользователя
-(%APPDATA%/PowerBIManager/settings.json на Windows).
+Настройки хранятся в общей базе SQLite в папке данных
+(%APPDATA%/PowerBIManager/powerbimanager.db на Windows).
 """
 
 import copy
-import json
 import logging
 import os
-import tempfile
 
+from src.utils import database
 from src.utils.app_paths import app_data_dir
 from src.utils.secrets import protect, unprotect
 
@@ -46,6 +45,15 @@ DEFAULT_SETTINGS = {
     "pbi_tools_path": "",
     "monitor_interval_sec": 30,
     "update_check_enabled": True,
+    "storage_mode": "db",
+    "diagnostics_include_logs": True,
+    "diagnostics_log_lines": 200,
+    "backups_enabled": True,
+    "backups_dir": "",
+    "backups_prefix": "",
+    "backups_suffix": "_backup",
+    "backups_timestamp": True,
+    "backups_keep": 100,
     "last_update_check": "",
     "refresh_result_popup_enabled": True,
     "auto_refresh_on_refresh_enabled": True,
@@ -122,35 +130,29 @@ class SettingsManager:
 
     @staticmethod
     def get_settings_path():
-        return os.path.join(SettingsManager.get_settings_dir(), 'settings.json')
+        """Путь к базе данных с настройками (совместимость)."""
+        return database.database_path()
 
     def load(self):
-        path = self.get_settings_path()
         data = copy.deepcopy(DEFAULT_SETTINGS)
-        if os.path.isfile(path):
-            try:
-                with open(path, 'r', encoding='utf-8') as f:
-                    stored = json.load(f)
+        try:
+            stored = database.load_settings_data()
+            if isinstance(stored, dict):
                 data = unprotect_secrets(_deep_merge(DEFAULT_SETTINGS, stored))
-            except Exception as e:
-                logger.warning("Не удалось прочитать настройки %s: %s", path, e)
+        except Exception as e:
+            logger.warning("Не удалось прочитать настройки из БД: %s", e)
         self._data = data
         return self._data
 
     def save(self):
-        path = self.get_settings_path()
-        directory = os.path.dirname(path)
         try:
-            os.makedirs(directory, exist_ok=True)
-            tmp_fd, tmp_path = tempfile.mkstemp(dir=directory, suffix='.tmp')
             payload = protect_secrets(self._data)
-            with os.fdopen(tmp_fd, 'w', encoding='utf-8') as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-            os.replace(tmp_path, path)
-            logger.info("Настройки сохранены: %s", path)
-            return True
+            if database.save_settings_data(payload):
+                logger.info("Настройки сохранены в выбранное хранилище")
+                return True
+            return False
         except Exception as e:
-            logger.error("Ошибка сохранения настроек %s: %s", path, e)
+            logger.error("Ошибка сохранения настроек в БД: %s", e)
             return False
 
     def all(self):

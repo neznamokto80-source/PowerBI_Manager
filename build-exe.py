@@ -108,8 +108,12 @@ def build_exe():
         "--exclude-module", "PyQt6.QtTest",
         "--exclude-module", "PySide6",
         "--exclude-module", "PySide2",
-        # Данные: каталог src
+        # Данные: каталог src и файлы справки
         "--add-data", f"src{os.pathsep}src",
+        "--add-data", f"README.md{os.pathsep}.",
+        "--add-data", f"CHANGELOG.md{os.pathsep}.",
+        "--add-data", f"docs{os.pathsep}docs",
+        "--add-data", f"assets{os.pathsep}assets",
         "--clean",
         os.path.join(ROOT_DIR, f"{APP_NAME}.py"),
     ]

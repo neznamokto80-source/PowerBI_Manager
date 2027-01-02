@@ -46,6 +46,7 @@ class PBIRSOperations(BaseOperations):
             main_window: Экземпляр главного окна
         """
         super().__init__(main_window)
+        self._upload_in_progress = False
     
     def initialize_backend_pbirs(self, server_url: str, username: str = None, password: str = None):
         """
@@ -156,7 +157,7 @@ class PBIRSOperations(BaseOperations):
         # Инициализируем бэкенд
         return self.initialize_backend_pbirs(server_url.strip(), username, password)
     
-    def load_pbirs_reports(self, reports=None):
+    def load_pbirs_reports(self, reports=None, folder_items=None):
         """Загружает отчеты Power BI Report Server с расширенными данными (источники, расписания)."""
         if not self.main_window.client or not hasattr(self.main_window.client, 'get_extended_reports'):
             return
@@ -173,8 +174,11 @@ class PBIRSOperations(BaseOperations):
             # Сохраняем обогащенные отчеты для использования в UI
             self.main_window.pbirs_reports = enriched_reports
             
-            # Извлекаем папки и обновляем комбобокс
-            folders = self._extract_folders_from_reports(enriched_reports)
+            # Собираем папки с сервера (включая пустые) и из отчётов
+            from src.utils.pbirs_folders import extract_folder_paths
+            if folder_items is None:
+                folder_items = self._fetch_pbirs_folders()
+            folders = extract_folder_paths(folder_items, enriched_reports)
             self.main_window.pbirs_folders = folders
             # Вызываем метод обновления UI (если он существует)
             if hasattr(self.main_window, 'update_folders_combo'):
@@ -256,6 +260,10 @@ class PBIRSOperations(BaseOperations):
                     self.main_window.update_pbirs_reports_table(enriched_reports, selected_folder, name_filter)
             
             self.main_window.log_message("✓ Таблицы PBIRS обновлены с применением фильтров")
+            self._notify_pbirs_changes(enriched_reports)
+            doc_tab = getattr(self.main_window, 'documentation_tab', None)
+            if doc_tab is not None:
+                doc_tab.refresh_sources()
             
             # Заполняем комбобокс фильтра источников данных уникальными значениями
             if hasattr(self.main_window, 'pbirs_sources_source_filter'):
@@ -346,40 +354,24 @@ class PBIRSOperations(BaseOperations):
             self.main_window.log_message(f"✗ Ошибка при загрузке отчетов PBIRS: {e}")
             self.main_window.log_message(f"Детали ошибки: {traceback.format_exc()}")
     
+    def _fetch_pbirs_folders(self) -> list:
+        """Загружает реальные папки каталога с сервера (включая пустые)."""
+        client = getattr(self.main_window, 'client', None)
+        if client is None or not hasattr(client, 'get_folders'):
+            return []
+        try:
+            return client.get_folders() or []
+        except Exception as e:
+            self.main_window.log_message(
+                f"⚠ Не удалось загрузить список папок PBIRS: {e}"
+            )
+            return []
+
     def _extract_folders_from_reports(self, reports: list) -> list:
-        """
-        Извлекает уникальные папки из списка отчетов.
-        
-        Args:
-            reports: Список отчетов (каждый отчет - словарь с полем 'Path')
-        
-        Returns:
-            Список уникальных папок (строки), включая корневую '/'
-        """
-        folders = set()
-        folders.add('/')  # Корневая папка
-        for report in reports:
-            path = report.get('Path', '')
-            if path:
-                # Убедимся, что path - строка
-                if not isinstance(path, str):
-                    path = str(path)
-                # Путь вида "/folder/subfolder/report"
-                # Добавляем все родительские директории
-                parts = path.strip('/').split('/')
-                current = ''
-                for part in parts[:-1]:  # Исключаем последний элемент (имя отчета)
-                    current += '/' + part
-                    folders.add(current)
-                # Также добавляем полный путь как папку (если отчет лежит прямо в папке)
-                # Но обычно Path указывает на сам отчет, а не папку.
-                # Для простоты добавляем директорию отчета (убираем последний элемент)
-                dir_path = '/'.join(parts[:-1]) if len(parts) > 1 else '/'
-                if dir_path:
-                    folders.add('/' + dir_path if not dir_path.startswith('/') else dir_path)
-        # Преобразуем в список и сортируем
-        return sorted(list(folders))
-    
+        """Извлекает уникальные папки из списка отчетов PBIRS."""
+        from src.utils.pbirs_folders import extract_folder_paths
+        return extract_folder_paths([], reports)
+
     def get_report_data_sources_for_table(self, report_id: str) -> str:
         """
         Получает источники данных для отчёта и форматирует их для отображения в таблице.
@@ -647,59 +639,631 @@ class PBIRSOperations(BaseOperations):
         try:
             client.delete_report(report_id, report_type)
             self.main_window.log_message(f"✓ Отчёт '{report_name}' удалён")
-            # Перезагружаем список отчётов
-            self.load_pbirs_reports()
+            try:
+                from src.utils import audit
+                audit.log_operation('Удаление отчёта', report_name, 'ok', report_id)
+            except Exception:  # noqa: BLE001
+                pass
+            # Перезагружаем список отчётов в фоне
+            if hasattr(self.main_window, 'refresh_pbirs_async'):
+                self.main_window.refresh_pbirs_async()
+            else:
+                self.load_pbirs_reports()
         except Exception as e:
             self.main_window.log_message(f"✗ Ошибка при удалении отчёта '{report_name}': {e}")
 
-    def upload_pbirs_report(self):
-        """Загружает новый .pbix-отчёт на сервер."""
+    @staticmethod
+    def _pbirs_snapshot(reports) -> dict:
+        """Снимок отчётов для поиска изменений на сервере."""
+        snapshot = {}
+        for report in reports or []:
+            report_id = str(report.get('Id') or '')
+            if not report_id:
+                continue
+            snapshot[report_id] = {
+                'name': str(report.get('Name') or ''),
+                'path': str(report.get('Path') or ''),
+                'modified': str(
+                    report.get('ModifiedDate')
+                    or report.get('ModifiedDateFormatted')
+                    or report.get('Modified') or ''
+                ),
+            }
+        return snapshot
+
+    def _notify_pbirs_changes(self, reports):
+        """Сравнивает список отчётов с прошлой загрузкой и уведомляет об изменениях."""
+        if not getattr(self.main_window, '_connected', False):
+            return
+        if not getattr(self.main_window, 'client', None):
+            return
+        from src.utils import database
+        key = 'pbirs_reports_snapshot'
+        new = self._pbirs_snapshot(reports)
+        old = database.load_app_state(key)
+        database.save_app_state(key, new)
+        if not isinstance(old, dict):
+            return
+        added = [snap for rid, snap in new.items() if rid not in old]
+        removed = [snap for rid, snap in old.items() if rid not in new]
+        changed = []
+        flags = {}
+        for rid, snap in new.items():
+            before = old.get(rid)
+            if not isinstance(before, dict):
+                flags[rid] = 'new'
+            elif before != snap:
+                changed.append(snap)
+                flags[rid] = 'changed'
+        self.main_window.pbirs_change_flags = flags
+        if not (added or removed or changed):
+            return
+        summary = (
+            f"Изменения на сервере: новых {len(added)}, удалено {len(removed)}, "
+            f"изменено {len(changed)}"
+        )
+        self.main_window.log_message("ℹ " + summary)
+        for snap in added[:10]:
+            self.main_window.log_message(f"  + {snap.get('name')} ({snap.get('path')})")
+        for snap in removed[:10]:
+            self.main_window.log_message(f"  − {snap.get('name')} ({snap.get('path')})")
+        for snap in changed[:10]:
+            self.main_window.log_message(f"  ~ {snap.get('name')} ({snap.get('path')})")
+        if hasattr(self.main_window, 'show_toast'):
+            self.main_window.show_toast(summary, "info")
+        status = getattr(self.main_window, 'status_bar', None)
+        if status is not None:
+            status.showMessage(summary, 6000)
+
+    def _selected_pbirs_folder(self) -> str:
+        """Возвращает выбранную в дереве папку PBIRS (корень — «/»)."""
+        combo = getattr(self.main_window, 'workspace_combo', None)
+        text = combo.currentText() if combo is not None else ''
+        text = str(text or '').strip()
+        if text.startswith('/'):
+            return PowerBIReportServerClient.normalize_folder_path(text)
+        return '/'
+
+    @staticmethod
+    def _report_folder(report: dict) -> str:
+        """Папка отчёта PBIRS по его Path."""
+        path = str((report or {}).get('Path') or '/')
+        folder = '/'.join(path.split('/')[:-1]) or '/'
+        return PowerBIReportServerClient.normalize_folder_path(folder)
+
+    @classmethod
+    def _find_existing_report(cls, name: str, folder: str, reports):
+        """Ищет отчёт с тем же именем в папке."""
+        target = cls._safe_name_lower(name)
+        folder = PowerBIReportServerClient.normalize_folder_path(folder)
+        for report in reports or []:
+            if cls._safe_name_lower(report.get('Name', '')) != target:
+                continue
+            if cls._report_folder(report) == folder:
+                return report
+        return None
+
+    @staticmethod
+    def _safe_name_lower(name) -> str:
+        return str(name or '').strip().lower()
+
+    def _backup_path(self, report_name: str) -> str:
+        from src.utils import backups
+        return backups.build_backup_path(report_name)
+
+    def _upload_one_report(self, client, file_path, folder, existing_report=None,
+                           token=None, progress=None):
+        """Загружает один .pbix. При ошибке удаляет пустой отчёт или
+        восстанавливает старый отчёт из резервной копии."""
+        from src.utils.background import TaskCancelled
+        from src.utils import backups
+        if token is not None:
+            token.raise_if_cancelled()
+        report_name = os.path.splitext(os.path.basename(file_path))[0]
+        if existing_report is not None:
+            report_id = existing_report.get('Id') or ''
+            report_type = existing_report.get('ReportType') or 'PowerBIReports'
+            backup_path = ''
+            if backups.is_backups_enabled():
+                # Скачивание старого .pbix идёт в том же фоновом потоке.
+                backup_path = backups.download_backup(
+                    client, report_id, report_type, report_name,
+                    progress=progress,
+                )
+            try:
+                if token is not None:
+                    token.raise_if_cancelled()
+                if progress is not None:
+                    progress("Загрузка: %s" % report_name)
+                client.upload_report_content(report_id, file_path)
+            except Exception as exc:  # noqa: BLE001
+                restored = False
+                if backup_path and os.path.isfile(backup_path):
+                    try:
+                        if progress is not None:
+                            progress("Восстановление: %s" % report_name)
+                        client.upload_report_content(report_id, backup_path)
+                        restored = True
+                    except Exception:  # noqa: BLE001
+                        restored = False
+                tail = ("Старый отчёт восстановлен из резервной копии."
+                        if restored else
+                        "Не удалось восстановить отчёт из резервной копии.")
+                if backup_path:
+                    tail += f" Резервная копия: {backup_path}"
+                raise RuntimeError(f"{exc}. {tail}") from exc
+            return {'ok': True, 'name': report_name, 'path': file_path,
+                    'backup': backup_path, 'replaced': True}
+
+        report_path = (f"{folder.rstrip('/')}/{report_name}"
+                       if folder != '/' else f"/{report_name}")
+        report_id = client.create_report(report_name, report_path)
+        try:
+            if token is not None:
+                token.raise_if_cancelled()
+            if progress is not None:
+                progress("Загрузка: %s" % report_name)
+            client.upload_report_content(report_id, file_path)
+        except Exception as exc:  # noqa: BLE001
+            deleted = False
+            try:
+                if report_id and hasattr(client, 'delete_report'):
+                    client.delete_report(report_id, 'PowerBIReports')
+                    deleted = True
+            except Exception:  # noqa: BLE001
+                deleted = False
+            if isinstance(exc, TaskCancelled):
+                raise
+            tail = "Пустой отчёт удалён." if deleted else "Не удалось удалить пустой отчёт."
+            raise RuntimeError(f"{exc}. {tail}") from exc
+        return {'ok': True, 'name': report_name, 'path': file_path,
+                'backup': '', 'replaced': False}
+
+    def _start_upload_worker(self, file_paths, folder,
+                             replace_report=None):
+        """Фоновая загрузка файлов с прогрессом, отменой и повтором."""
+        client = self.main_window.client
+        files = [p for p in (file_paths or []) if p]
+        if not files:
+            return
+        if self._upload_in_progress:
+            self.main_window.log_message("Загрузка уже выполняется")
+            return
+        self._upload_in_progress = True
+        folder = PowerBIReportServerClient.normalize_folder_path(folder or '/')
+        existing_reports = list(getattr(self.main_window, 'pbirs_reports', []) or [])
+        from src.utils.background import CancelToken, TaskCancelled, run_in_background
+        token = CancelToken()
+        title = ("Загрузка отчёта на сервер" if replace_report is not None
+                 else "Загрузка отчётов на сервер")
+        panel = getattr(self.main_window, 'operation_panel', None)
+        if panel is not None:
+            panel.begin(title, files)
+        if hasattr(self.main_window, 'start_task_progress'):
+            self.main_window.start_task_progress(title, token)
+
+        def task(tok, report):
+            results = []
+            folder_now = folder
+            try:
+                if replace_report is None and hasattr(client, 'ensure_folder_path'):
+                    report(5, "Подготовка папки на сервере")
+                    folder_now = client.ensure_folder_path(folder)
+                total = max(len(files), 1)
+                for idx, path in enumerate(files):
+                    tok.raise_if_cancelled()
+                    name = os.path.splitext(os.path.basename(path))[0]
+                    base = 10 + int(80 * idx / total)
+                    report(base, f"Загрузка: {name}")
+                    existing = (replace_report if replace_report is not None else
+                                self._find_existing_report(name, folder_now, existing_reports))
+                    def file_progress(text, _base=base):
+                        report(min(90, _base + 5), str(text))
+                    try:
+                        info = self._upload_one_report(
+                            client, path, folder_now, existing_report=existing,
+                            token=tok, progress=file_progress,
+                        )
+                        info['error'] = ''
+                        results.append(info)
+                        report(min(95, base + int(80 / total)), f"Готово: {name}")
+                    except TaskCancelled:
+                        raise
+                    except Exception as exc:  # noqa: BLE001
+                        results.append({
+                            'ok': False, 'name': name, 'path': path,
+                            'error': str(exc), 'backup': '', 'replaced': False,
+                        })
+                return {'cancelled': False, 'results': results, 'folder': folder_now}
+            except TaskCancelled:
+                return {'cancelled': True, 'results': results, 'folder': folder_now}
+
+        def on_progress(percent, text):
+            if hasattr(self.main_window, 'update_task_progress'):
+                self.main_window.update_task_progress(text or title)
+            if panel is not None:
+                panel.update_progress(percent, text)
+
+        def done(payload):
+            if hasattr(self.main_window, 'stop_task_progress'):
+                self.main_window.stop_task_progress()
+            results = payload.get('results') or []
+            cancelled = payload.get('cancelled')
+            for item in results:
+                if item['ok']:
+                    verb = "заменён" if item.get('replaced') else "загружен"
+                    self.main_window.log_message(
+                        f"✓ Отчёт '{item['name']}' {verb} на сервер"
+                    )
+                    if item.get('backup'):
+                        self.main_window.log_message(
+                            f"  Резервная копия: {item['backup']}"
+                        )
+                else:
+                    self.main_window.log_message(
+                        f"✗ Ошибка загрузки '{item['name']}': {item['error']}"
+                    )
+                try:
+                    from src.utils import audit
+                    if item['ok']:
+                        audit.log_operation(
+                            'Замена отчёта' if item.get('replaced') else 'Загрузка отчёта',
+                            item['name'], 'ok',
+                            'Файл: %s; резервная копия: %s' % (
+                                item.get('path', ''), item.get('backup', '') or 'нет'),
+                        )
+                    else:
+                        audit.log_operation(
+                            'Загрузка отчёта', item['name'], 'ошибка', item.get('error', ''),
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+            ok_count = sum(1 for item in results if item['ok'])
+            failed = [item for item in results if not item['ok']]
+            folder_now = payload.get('folder') or folder
+            if cancelled:
+                self.main_window.log_message("Загрузка отменена")
+                if hasattr(self.main_window, 'show_toast'):
+                    self.main_window.show_toast("Загрузка отменена", "info")
+            elif ok_count:
+                self.main_window.log_message(
+                    f"Загрузка завершена: успешно {ok_count}, ошибок {len(failed)}"
+                )
+                if hasattr(self.main_window, 'show_toast'):
+                    self.main_window.show_toast(
+                        f"Загружено отчётов: {ok_count}",
+                        "success" if not failed else "warning",
+                    )
+            if ok_count and getattr(self.main_window, 'current_mode', '') == 'server':
+                if hasattr(self.main_window, 'refresh_pbirs_async'):
+                    self.main_window.refresh_pbirs_async(select_folder=folder_now)
+                elif hasattr(self.main_window, 'load_pbirs_reports'):
+                    self.main_window.load_pbirs_reports()
+            if panel is not None:
+                for item in results:
+                    panel.mark_file(item.get('name', ''), item['ok'], item.get('error', ''))
+                summary = ("Отменено" if cancelled else
+                           f"Загружено: {ok_count}, ошибок: {len(failed)}")
+                retry_handler = None
+                if failed and not cancelled:
+                    retry_paths = [item['path'] for item in failed]
+                    retry_handler = lambda: self._start_upload_worker(
+                        retry_paths, folder_now, replace_report=replace_report,
+                    )
+                panel.finish(summary, failed, cancelled=cancelled,
+                             retry_handler=retry_handler)
+            self._upload_in_progress = False
+
+        def fail(error):
+            if hasattr(self.main_window, 'stop_task_progress'):
+                self.main_window.stop_task_progress()
+            self.main_window.log_message(f"✗ Ошибка загрузки отчёта: {error}")
+            try:
+                from src.utils import audit
+                audit.log_operation('Загрузка отчёта', folder, 'ошибка', str(error))
+            except Exception:  # noqa: BLE001
+                pass
+            if panel is not None:
+                panel.show_error(title, str(error))
+            self._upload_in_progress = False
+
+        run_in_background(
+            self.main_window, task, done, fail, on_progress=on_progress,
+            cancellable=True, token=token,
+        )
+
+    def upload_pbirs_report(self, folder_path=None):
+        """Загружает один или несколько .pbix-отчётов на сервер."""
         client = self.main_window.client
         if not client or not hasattr(client, 'create_report') or not hasattr(client, 'upload_report_content'):
             self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
             return
-        
-        # Диалог выбора .pbix файла
-        file_path, _ = QFileDialog.getOpenFileName(
+        file_paths, _ = QFileDialog.getOpenFileNames(
             self.main_window,
-            "Выберите .pbix файл для загрузки",
+            "Выберите .pbix файлы для загрузки",
             "",
             "Power BI файлы (*.pbix);;Все файлы (*)"
         )
-        
-        if not file_path:
-            return  # Пользователь отменил
-        
-        file_name = os.path.basename(file_path)
-        report_name = os.path.splitext(file_name)[0]
-        
-        # Запрашиваем путь на сервере
-        path, ok = QInputDialog.getText(
-            self.main_window,
-            "Путь на сервере",
-            f"Введите путь для размещения отчёта (например, /Моя_папка/{report_name}):",
-            text=f"/{report_name}"
-        )
-        
-        if not ok or not path.strip():
+        if not file_paths:
             return
-        
+        self.upload_pbirs_file_paths(file_paths, folder_path)
+
+    def upload_pbirs_file_paths(self, file_paths, folder_path=None):
+        """Загружает список .pbix в папку (папка из дерева или диалог)."""
+        client = self.main_window.client
+        if not client or not hasattr(client, 'upload_report_content'):
+            self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
+            return
+        files = [p for p in (file_paths or []) if p]
+        if not files:
+            return
+        if self._upload_in_progress:
+            if hasattr(self.main_window, 'show_toast'):
+                self.main_window.show_toast("Загрузка уже выполняется", "info")
+            return
+        if folder_path is None:
+            default_folder = self._selected_pbirs_folder()
+            folder, ok = QInputDialog.getText(
+                self.main_window,
+                "Папка на сервере",
+                "Укажите папку для отчётов. Новую вложенную папку можно дописать "
+                "через / — она будет создана автоматически:",
+                text=default_folder,
+            )
+            if not ok:
+                return
+            folder_path = folder.strip() or '/'
+        self._start_upload_worker(files, folder_path)
+
+    def replace_pbirs_report(self, report, file_path=None):
+        """Заменяет содержимое существующего отчёта из .pbix с резервной копией."""
+        if not isinstance(report, dict):
+            return
+        client = self.main_window.client
+        if not client or not hasattr(client, 'upload_report_content'):
+            self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
+            return
+        report_type = str(report.get('ReportType') or 'PowerBIReports')
+        if 'powerbi' not in report_type.lower():
+            QMessageBox.warning(
+                self.main_window, "Обновление отчёта",
+                "Заменять из .pbix можно только отчёты Power BI (.pbix)."
+            )
+            return
+        report_name = report.get('Name') or 'Без имени'
+        if not file_path:
+            file_path, _ = QFileDialog.getOpenFileName(
+                self.main_window,
+                f"Выберите .pbix для замены отчёта '{report_name}'",
+                "",
+                "Power BI файлы (*.pbix);;Все файлы (*)",
+            )
+            if not file_path:
+                return
+        answer = QMessageBox.question(
+            self.main_window, "Обновить отчёт из .pbix",
+            f"Заменить отчёт '{report_name}' содержимым файла\n"
+            f"{os.path.basename(file_path)}?\n\n"
+            "Старый отчёт будет скачан в резервную копию. При ошибке он "
+            "будет восстановлен.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        self._start_upload_worker(
+            [file_path], self._report_folder(report), replace_report=report
+        )
+
+    def rename_pbirs_report(self, report):
+        """Переименовывает выбранный отчёт PBIRS."""
+        if not isinstance(report, dict):
+            return
+        client = self.main_window.client
+        if not client or not hasattr(client, 'update_report'):
+            self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
+            return
+        report_type = str(report.get('ReportType') or 'PowerBIReports')
+        if 'powerbi' not in report_type.lower():
+            QMessageBox.warning(self.main_window, "Переименовать отчёт",
+                                "Доступно только для отчётов Power BI (.pbix).")
+            return
+        old_name = report.get('Name') or ''
+        new_name, ok = QInputDialog.getText(
+            self.main_window, "Переименовать отчёт", "Новое имя отчёта:", text=old_name
+        )
+        if not ok:
+            return
+        new_name = new_name.strip()
+        if not new_name or '/' in new_name or '\\' in new_name:
+            QMessageBox.warning(self.main_window, "Переименовать отчёт",
+                                'Имя не должно быть пустым и не должно содержать / или \\.')
+            return
+        if new_name == old_name:
+            return
+        folder = self._report_folder(report)
         try:
-            # Этап 1: Создаём отчёт на сервере
-            self.main_window.log_message(f"Создание отчёта '{report_name}' по пути '{path}'...")
-            report_id = client.create_report(report_name, path.strip())
-            
-            # Этап 2: Загружаем содержимое .pbix
-            self.main_window.log_message(f"Загрузка содержимого отчёта из файла {file_name}...")
-            client.upload_report_content(report_id, file_path)
-            
-            self.main_window.log_message(f"✓ Отчёт '{report_name}' успешно загружен на сервер (ID: {report_id})")
-            
-            # Перезагружаем список отчётов
-            self.load_pbirs_reports()
-            
-        except Exception as e:
-            self.main_window.log_message(f"✗ Ошибка при загрузке отчёта '{report_name}': {e}")
+            if hasattr(client, 'rename_report'):
+                client.rename_report(report.get('Id', ''), new_name, folder, report_type)
+            else:
+                client.update_report(report.get('Id', ''), new_name, folder, report_type)
+            self.main_window.log_message(
+                f"✓ Отчёт '{old_name}' переименован в '{new_name}'"
+            )
+            try:
+                from src.utils import audit
+                audit.log_operation('Переименование отчёта', report.get('Id', ''),
+                                    'ok', f'{old_name} -> {new_name}')
+            except Exception:  # noqa: BLE001
+                pass
+            if hasattr(self.main_window, 'refresh_pbirs_async'):
+                self.main_window.refresh_pbirs_async(select_folder=folder)
+            elif hasattr(self.main_window, 'load_pbirs_reports'):
+                self.main_window.load_pbirs_reports()
+        except Exception as exc:  # noqa: BLE001
+            self.main_window.log_message(f"✗ Ошибка переименования отчёта: {exc}")
+            try:
+                from src.utils import audit
+                audit.log_operation('Переименование отчёта', report.get('Id', ''),
+                                    'ошибка', str(exc))
+            except Exception:  # noqa: BLE001
+                pass
+            QMessageBox.warning(self.main_window, "Переименовать отчёт",
+                                f"Не удалось переименовать отчёт:\n{exc}")
+
+    def move_pbirs_report(self, report):
+        """Переносит выбранный отчёт PBIRS в другую папку."""
+        if not isinstance(report, dict):
+            return
+        client = self.main_window.client
+        if not client or not hasattr(client, 'update_report'):
+            self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
+            return
+        report_type = str(report.get('ReportType') or 'PowerBIReports')
+        if 'powerbi' not in report_type.lower():
+            QMessageBox.warning(self.main_window, "Перенести отчёт",
+                                "Доступно только для отчётов Power BI (.pbix).")
+            return
+        current = self._report_folder(report)
+        folders = []
+        combo = getattr(self.main_window, 'workspace_combo', None)
+        if combo is not None:
+            for i in range(combo.count()):
+                text = combo.itemText(i)
+                if text.startswith('/'):
+                    folders.append(text)
+        if '/' not in folders:
+            folders.insert(0, '/')
+        folders = sorted(set(
+            PowerBIReportServerClient.normalize_folder_path(f) for f in folders
+        ))
+        start = folders.index(current) if current in folders else 0
+        target, ok = QInputDialog.getItem(
+            self.main_window, "Перенести отчёт",
+            "Выберите папку на сервере:", folders, start, False
+        )
+        if not ok:
+            return
+        target = PowerBIReportServerClient.normalize_folder_path(target)
+        if target == current:
+            return
+        try:
+            if hasattr(client, 'move_report'):
+                client.move_report(
+                    report.get('Id', ''), report.get('Name', 'Без имени'),
+                    target, report_type,
+                )
+            else:
+                client.update_report(
+                    report.get('Id', ''), report.get('Name', 'Без имени'),
+                    target, report_type,
+                )
+            self.main_window.log_message(
+                f"✓ Отчёт '{report.get('Name', '')}' перенесён в '{target}'"
+            )
+            try:
+                from src.utils import audit
+                audit.log_operation('Перенос отчёта', report.get('Id', ''), 'ok',
+                                    f'{current} -> {target}')
+            except Exception:  # noqa: BLE001
+                pass
+            if hasattr(self.main_window, 'refresh_pbirs_async'):
+                self.main_window.refresh_pbirs_async(select_folder=target)
+            elif hasattr(self.main_window, 'load_pbirs_reports'):
+                self.main_window.load_pbirs_reports()
+        except Exception as exc:  # noqa: BLE001
+            self.main_window.log_message(f"✗ Ошибка переноса отчёта: {exc}")
+            try:
+                from src.utils import audit
+                audit.log_operation('Перенос отчёта', report.get('Id', ''),
+                                    'ошибка', str(exc))
+            except Exception:  # noqa: BLE001
+                pass
+            QMessageBox.warning(self.main_window, "Перенести отчёт",
+                                f"Не удалось перенести отчёт:\n{exc}")
+
+    def restore_pbirs_backup(self, entry):
+        """Восстанавливает отчёт из резервной копии в фоновом режиме."""
+        if not isinstance(entry, dict):
+            return
+        path = str(entry.get('path') or '')
+        if not path or not os.path.isfile(path):
+            QMessageBox.warning(self.main_window, "Восстановление из копии",
+                                "Файл резервной копии не найден.")
+            return
+        client = self.main_window.client
+        if not client or not hasattr(client, 'upload_report_content'):
+            self.main_window.log_message("✗ Клиент PBIRS не инициализирован")
+            return
+        report_id = str(entry.get('report_id') or '')
+        report_name = str(entry.get('report_name') or 'Без имени')
+        report_type = str(entry.get('report_type') or 'PowerBIReports')
+        if not report_id:
+            QMessageBox.warning(self.main_window, "Восстановление из копии",
+                                "В записи нет идентификатора отчёта.")
+            return
+        panel = getattr(self.main_window, 'operation_panel', None)
+        title = f"Восстановление: {report_name}"
+        if panel is not None:
+            panel.begin(title, [path])
+        from src.utils.background import CancelToken, run_in_background
+        token = CancelToken()
+        if hasattr(self.main_window, 'start_task_progress'):
+            self.main_window.start_task_progress(title, token)
+
+        def task(tok, report):
+            tok.raise_if_cancelled()
+            report(20, f"Восстановление: {report_name}")
+            client.upload_report_content(report_id, path)
+            report(100, f"Готово: {report_name}")
+            return {'ok': True}
+
+        def done(_payload):
+            if hasattr(self.main_window, 'stop_task_progress'):
+                self.main_window.stop_task_progress()
+            self.main_window.log_message(
+                f"✓ Отчёт '{report_name}' восстановлен из копии"
+            )
+            try:
+                from src.utils import audit
+                audit.log_operation('Восстановление из копии', report_name, 'ok', path)
+            except Exception:  # noqa: BLE001
+                pass
+            if panel is not None:
+                panel.mark_file(os.path.basename(path), True)
+                panel.finish(f"Восстановлено: {report_name}")
+            if hasattr(self.main_window, 'show_toast'):
+                self.main_window.show_toast(
+                    f"Отчёт восстановлен: {report_name}", "success"
+                )
+            if getattr(self.main_window, 'current_mode', '') == 'server':
+                if hasattr(self.main_window, 'refresh_pbirs_async'):
+                    self.main_window.refresh_pbirs_async()
+
+        def fail(error):
+            if hasattr(self.main_window, 'stop_task_progress'):
+                self.main_window.stop_task_progress()
+            self.main_window.log_message(
+                f"✗ Ошибка восстановления '{report_name}': {error}"
+            )
+            try:
+                from src.utils import audit
+                audit.log_operation('Восстановление из копии', report_name,
+                                    'ошибка', str(error))
+            except Exception:  # noqa: BLE001
+                pass
+            if panel is not None:
+                panel.show_error(title, str(error))
+
+        def on_progress(percent, text):
+            if hasattr(self.main_window, 'update_task_progress'):
+                self.main_window.update_task_progress(text or title)
+            if panel is not None:
+                panel.update_progress(percent, text)
+
+        run_in_background(
+            self.main_window, task, done, fail, on_progress=on_progress,
+            cancellable=True, token=token,
+        )
 
     # ========== Пакетные действия / скачивание отмеченных ==========
 

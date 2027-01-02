@@ -11,8 +11,9 @@
 """
 
 from PyQt5.QtWidgets import (
-    QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGroupBox,
-    QStyle, QStyleOptionGroupBox, QStyleOptionViewItem, QApplication
+    QFrame, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout,
+    QHBoxLayout, QGroupBox, QStyle, QStyleOptionGroupBox,
+    QStyleOptionViewItem, QApplication
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QTimer
 from PyQt5.QtGui import QPainter, QColor, QPixmap, QIcon, QFont
@@ -106,12 +107,18 @@ class EmptyStateWidget(QFrame):
         """mode: 'disconnected', 'not_found', 'no_data'."""
         if mode == 'not_found':
             self.title_label.setText("Ничего не найдено")
-            self.hint_label.setText("Измените фильтр или поиск.")
+            self.hint_label.setText(
+                "Измените фильтр отчётов, выберите другую папку в дереве "
+                "или очистите поиск папок."
+            )
             self.cloud_btn.setVisible(False)
             self.server_btn.setVisible(False)
         elif mode == 'no_data':
             self.title_label.setText("Нет данных")
-            self.hint_label.setText("Нажмите «Обновить», чтобы загрузить данные.")
+            self.hint_label.setText(
+                "Нажмите «Обновить», чтобы загрузить данные.\n"
+                "Отчёт .pbix можно перетащить прямо в таблицу или на папку в дереве."
+            )
             self.cloud_btn.setVisible(False)
             self.server_btn.setVisible(False)
         else:
@@ -293,3 +300,73 @@ class UpdateBanner(QFrame):
         from PyQt5.QtCore import QUrl
         from PyQt5.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl(self._url))
+
+
+class PasswordLineEdit(QFrame):
+    """Поле пароля или токена с кнопкой-глазом внутри поля справа."""
+
+    def __init__(self, parent=None):
+        super(PasswordLineEdit, self).__init__(parent)
+        self.setObjectName("password_field")
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(0)
+        self.edit = QLineEdit(self)
+        self.edit.setEchoMode(QLineEdit.Password)
+        self.edit.setTextMargins(0, 0, 30, 0)
+        self._layout.addWidget(self.edit)
+        self.toggle_btn = QToolButton(self.edit)
+        self.toggle_btn.setObjectName("eye_btn")
+        self.toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.toggle_btn.setToolTip("Показать или скрыть значение")
+        self.toggle_btn.setAutoRaise(True)
+        self.toggle_btn.setFocusPolicy(Qt.NoFocus)
+        self.toggle_btn.clicked.connect(self._toggle)
+        self._visible = False
+        self._update_icon()
+
+    def _toggle(self):
+        self._visible = not self._visible
+        self.edit.setEchoMode(
+            QLineEdit.Normal if self._visible else QLineEdit.Password
+        )
+        self._update_icon()
+
+    def _update_icon(self):
+        from src.ui import icons
+        name = 'eye_off' if self._visible else 'eye'
+        self.toggle_btn.setIcon(icons.get_icon(name, size=16))
+        self.toggle_btn.adjustSize()
+
+    def resizeEvent(self, event):
+        super(PasswordLineEdit, self).resizeEvent(event)
+        self._position_button()
+
+    def showEvent(self, event):
+        super(PasswordLineEdit, self).showEvent(event)
+        self._position_button()
+
+    def _position_button(self):
+        w = max(24, self.toggle_btn.sizeHint().width())
+        h = max(24, self.edit.height() - 4)
+        self.toggle_btn.setGeometry(
+            self.edit.width() - w - 4,
+            (self.edit.height() - h) // 2,
+            w, h,
+        )
+
+    # API QLineEdit, используемое вызывающим кодом
+    def text(self):
+        return self.edit.text()
+
+    def setText(self, value):
+        self.edit.setText(value)
+
+    def setPlaceholderText(self, text):
+        self.edit.setPlaceholderText(text)
+
+    def textChanged(self):
+        return self.edit.textChanged
+
+    def setFocus(self):
+        self.edit.setFocus()

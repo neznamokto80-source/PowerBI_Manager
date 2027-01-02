@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Пути данных приложения: настройки, логи, локальная история обновлений.
+Пути данных приложения: папка данных и общая база SQLite.
 По умолчанию папка %APPDATA%/PowerBIManager. Другую папку можно задать
-в настройках; выбор хранится в файле location.json в папке по умолчанию.
+в настройках; выбор хранится в таблице app_state базовой базы SQLite.
 """
 
 import json
@@ -12,15 +12,18 @@ import os
 import shutil
 import sys
 
+from src.utils import sqlite_store
+
 logger = logging.getLogger(__name__)
 
 APP_DIR_NAME = 'PowerBIManager'
 LEGACY_APP_DIR_NAMES = ('PowerBIDatasetManager',)
-LOCATION_FILE = 'location.json'
-SETTINGS_FILE = 'settings.json'
-# Файлы данных, которые переносятся в новую папку при её смене.
-DATA_FILES = (SETTINGS_FILE, 'notify_history.json', 'refresh_history.sqlite3')
-DATA_DIRS = ('logs',)
+DB_FILE = 'powerbimanager.db'
+LEGACY_LOCATION_FILE = 'location.json'
+# Старые файлы данных: переносятся в SQLite при первом открытии базы.
+DATA_FILES = (DB_FILE,)
+DATA_DIRS = ()
+_DATA_DIR_KEY = 'data_dir'
 
 
 def is_frozen() -> bool:
@@ -50,35 +53,75 @@ def _migrate_legacy_dir(base: str, target: str) -> None:
             return
 
 
-def _location_file() -> str:
-    return os.path.join(default_data_dir(), LOCATION_FILE)
+def default_db_path() -> str:
+    """Путь к базовой базе данных в папке по умолчанию."""
+    return os.path.join(default_data_dir(), DB_FILE)
 
 
 def _norm(path: str) -> str:
     return os.path.normcase(os.path.abspath(path))
 
 
+def _state_conn():
+    return sqlite_store.connect(default_db_path())
+
+
 def get_data_dir_setting() -> str:
     """Папка данных из настроек ('' — папка по умолчанию)."""
+    legacy = os.path.join(default_data_dir(), LEGACY_LOCATION_FILE)
+    if os.path.isfile(legacy):
+        try:
+            with open(legacy, 'r', encoding='utf-8') as handle:
+                value = str(json.load(handle).get('data_dir') or '').strip()
+            if value:
+                set_data_dir(value)
+            _remove_legacy_location(legacy)
+        except (OSError, ValueError, AttributeError):
+            pass
+    conn = None
     try:
-        with open(_location_file(), 'r', encoding='utf-8') as f:
-            return str(json.load(f).get('data_dir') or '').strip()
-    except (OSError, ValueError, AttributeError):
+        conn = _state_conn()
+        row = conn.execute(
+            "SELECT value FROM app_state WHERE key = ?", (_DATA_DIR_KEY,)
+        ).fetchone()
+        return str(row['value'] or '').strip() if row is not None else ''
+    except Exception:  # noqa: BLE001
         return ''
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _remove_legacy_location(path: str) -> None:
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
 
 
 def set_data_dir(path: str) -> None:
     """Задаёт папку данных. Пустой путь или папка по умолчанию — сброс."""
     base = default_data_dir()
     path = (path or '').strip()
-    location = _location_file()
-    if not path or _norm(path) == _norm(base):
-        if os.path.isfile(location):
-            os.remove(location)
-        return
-    os.makedirs(base, exist_ok=True)
-    with open(location, 'w', encoding='utf-8') as f:
-        json.dump({'data_dir': os.path.abspath(path)}, f, ensure_ascii=False, indent=2)
+    conn = None
+    try:
+        conn = _state_conn()
+        if not path or _norm(path) == _norm(base):
+            conn.execute("DELETE FROM app_state WHERE key = ?", (_DATA_DIR_KEY,))
+            _remove_legacy_location(
+                os.path.join(default_data_dir(), LEGACY_LOCATION_FILE)
+            )
+        else:
+            conn.execute(
+                "INSERT INTO app_state(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (_DATA_DIR_KEY, os.path.abspath(path)),
+            )
+        conn.commit()
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def app_data_dir() -> str:
@@ -92,30 +135,44 @@ def app_data_dir() -> str:
 
 
 def migrate_data(old_dir: str, new_dir: str) -> None:
-    """Копирует настройки, журналы и историю в новую папку (существующие не трогает)."""
+    """Переносит базу данных в новую папку (существующую не трогает)."""
     if _norm(old_dir) == _norm(new_dir):
         return
     try:
         os.makedirs(new_dir, exist_ok=True)
-        for name in DATA_FILES:
-            src = os.path.join(old_dir, name)
-            dst = os.path.join(new_dir, name)
-            if os.path.isfile(src) and not os.path.exists(dst):
-                shutil.copy2(src, dst)
-        for name in DATA_DIRS:
-            src = os.path.join(old_dir, name)
-            dst = os.path.join(new_dir, name)
-            if os.path.isdir(src):
-                shutil.copytree(src, dst, dirs_exist_ok=True)
-    except OSError as e:
-        logger.warning("Не удалось перенести данные в %s: %s", new_dir, e)
+        # Сначала переносим старые файлы в общую базу исходной папки.
+        try:
+            from src.utils import database
+            database.migrate_directory(old_dir)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Не удалось подготовить базу к переносу: %s", exc)
+        src = os.path.join(old_dir, DB_FILE)
+        dst = os.path.join(new_dir, DB_FILE)
+        if os.path.isfile(src) and not os.path.exists(dst):
+            import sqlite3
+            source_conn = sqlite3.connect(src)
+            try:
+                target_conn = sqlite3.connect(dst)
+                try:
+                    source_conn.backup(target_conn)
+                finally:
+                    target_conn.close()
+            finally:
+                source_conn.close()
+    except OSError as exc:
+        logger.warning("Не удалось перенести данные в %s: %s", new_dir, exc)
 
 
-def log_file_path() -> str:
-    """Путь к файлу лога."""
-    return os.path.join(app_data_dir(), 'logs', 'powerbi_monitor.log')
+def database_path() -> str:
+    """Путь к общей базе данных SQLite в текущей папке данных."""
+    return os.path.join(app_data_dir(), DB_FILE)
 
 
 def history_db_path() -> str:
-    """Путь к локальной базе результатов обновлений."""
-    return os.path.join(app_data_dir(), 'refresh_history.sqlite3')
+    """Устаревшее имя: история обновлений теперь в общей базе."""
+    return database_path()
+
+
+def log_file_path() -> str:
+    """Устаревшее имя: логи теперь хранятся в общей базе SQLite."""
+    return database_path()

@@ -256,7 +256,7 @@ class Palette:
             # Группы и карточки
             "group_bg": surface,
             "group_border": border,
-            "group_title": accent,
+            "group_title": text,
             "card_bg": surface,
             "card_border": border,
             "card_title": text,

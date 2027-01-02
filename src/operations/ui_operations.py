@@ -787,7 +787,7 @@ class UIOperations:
             if last_run_raw:
                 try:
                     dt = dateutil.parser.parse(last_run_raw)
-                    last_run_str = dt.strftime("%d.%m.%Y в %H:%M")
+                    last_run_str = dt.strftime("%d.%m.%Y %H:%M")
                 except Exception:
                     last_run_str = last_run_raw
             else:
@@ -796,7 +796,8 @@ class UIOperations:
 
             # 4. Статус + tooltip с полным текстом
             last_status = plan.get('LastStatus', 'Не запускался')
-            status_item = QTableWidgetItem(last_status)
+            from src.utils.ru_labels import ru_status
+            status_item = QTableWidgetItem(ru_status(last_status))
             status_item.setToolTip(f"{last_status}")
             table.setItem(row, 3, status_item)
 
@@ -869,11 +870,11 @@ class UIOperations:
                     kind = ds.get('Kind', '')
                     username = ds.get('Username', '')
                     if kind:
-                        lines.append(f"  тип: {kind}")
+                        lines.append(f"  Тип: {kind}")
                     if conn_str:
-                        lines.append(f"  ConnectionString: {conn_str}")
+                        lines.append(f"  Строка подключения: {conn_str}")
                     else:
-                        lines.append("  ConnectionString: (нет строки подключения)")
+                        lines.append("  Строка подключения: (нет)")
                     if username:
                         lines.append(f"  Пользователь: {username}")
                     lines.append("")  # пустая строка между источниками
@@ -888,9 +889,10 @@ class UIOperations:
                 build_status_tooltip, extract_pbirs_refresh_info,
             )
             from src.utils.stats_calculator import format_duration
+            from src.utils.ru_labels import ru_status
             last_status = report_data.get('LastStatus', 'Не запускался')
             err_reason, err_duration = extract_pbirs_refresh_info(report_data)
-            status_text = str(last_status)
+            status_text = ru_status(last_status)
             if err_reason:
                 status_text += f"\nПричина: {err_reason}"
             if err_duration is not None:
@@ -923,7 +925,7 @@ class UIOperations:
             if created_date:
                 try:
                     dt = dateutil.parser.parse(created_date)
-                    created_date_fmt = dt.strftime("%d.%m.%Y %H:%M:%S")
+                    created_date_fmt = dt.strftime("%d.%m.%Y %H:%M")
                 except:
                     created_date_fmt = created_date
             else:
@@ -940,7 +942,7 @@ class UIOperations:
             if modified_date:
                 try:
                     dt = dateutil.parser.parse(modified_date)
-                    modified_date_fmt = dt.strftime("%d.%m.%Y %H:%M:%S")
+                    modified_date_fmt = dt.strftime("%d.%m.%Y %H:%M")
                 except:
                     modified_date_fmt = modified_date
             else:
@@ -1610,6 +1612,29 @@ class UIOperations:
             )
             menu.addAction(docs_marked_action)
         
+        # Обновление существующего отчёта из .pbix с резервной копией
+        replace_action = QAction("Обновить отчёт из .pbix", self.main_window)
+        replace_action.setToolTip(
+            "Заменить содержимое отчёта файлом .pbix; старый отчёт сохраняется в резервную копию"
+        )
+        replace_action.triggered.connect(
+            lambda checked=False: self.main_window.replace_pbirs_report(selected_report)
+        )
+        replace_action.setEnabled(has_selected_report and selected_report is not None)
+        menu.addAction(replace_action)
+
+        if selected_report is not None:
+            rename_action = QAction("Переименовать отчёт", self.main_window)
+            rename_action.triggered.connect(
+                lambda checked=False: self.main_window.rename_pbirs_report(selected_report)
+            )
+            menu.addAction(rename_action)
+            move_action = QAction("Перенести отчёт в папку…", self.main_window)
+            move_action.triggered.connect(
+                lambda checked=False: self.main_window.move_pbirs_report(selected_report)
+            )
+            menu.addAction(move_action)
+
         # Пункт "Удалить отчет"
         delete_action = QAction("Удалить отчет", self.main_window)
         delete_action.triggered.connect(self.main_window.delete_pbirs_report)
@@ -1639,8 +1664,10 @@ class UIOperations:
             menu.addSeparator()
         
         # Пункт "Загрузить отчет на сервер" — доступен всегда (не требует выбранного отчёта)
-        upload_action = QAction("Загрузить отчет на сервер", self.main_window)
-        upload_action.triggered.connect(self.main_window.upload_pbirs_report)
+        upload_action = QAction("Загрузить отчёт на сервер", self.main_window)
+        upload_action.triggered.connect(
+            lambda checked=False: self.main_window.upload_pbirs_report()
+        )
         menu.addAction(upload_action)
         
         # Пункты экспорта в Excel

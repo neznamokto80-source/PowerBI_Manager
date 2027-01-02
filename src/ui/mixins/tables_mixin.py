@@ -99,21 +99,43 @@ class PBIRSTablesMixin:
             )
             table.setItem(row, 0, mark_item)
 
-            # Колонка 1: Папка
+            # Колонка 1: Папка (показываем имя папки, полный путь — в подсказке)
             folder = report.get('FolderDisplay', '/')
-            table.setItem(row, 1, QTableWidgetItem(folder))
+            folder_name = folder.rstrip('/').rsplit('/', 1)[-1]
+            if not folder_name:
+                folder_name = '/'
+            if len(folder_name) > 22:
+                folder_name = (folder_name[:11].rstrip() + '…'
+                               + folder_name[-9:].lstrip())
+            folder_item = QTableWidgetItem(folder_name)
+            folder_item.setToolTip(folder)
+            table.setItem(row, 1, folder_item)
             
             # Колонка 2: Название отчёта
             name = report.get('Name', 'Без имени')
-            table.setItem(row, 2, QTableWidgetItem(name))
+            change_kind = (getattr(self, 'pbirs_change_flags', {}) or {}).get(report_id)
+            name_item = QTableWidgetItem(name)
+            if change_kind == 'new':
+                name_item.setText(f"★ новый · {name}")
+                name_item.setToolTip("Новый отчёт с прошлой загрузки")
+                name_item.setForeground(QBrush(ThemeColors.get_status_color('ok', self.current_theme)))
+            elif change_kind == 'changed':
+                name_item.setText(f"✎ изменён · {name}")
+                name_item.setToolTip("Отчёт изменён с прошлой загрузки")
+                name_item.setForeground(QBrush(ThemeColors.get_status_color('warning', self.current_theme)))
+            name_item.setData(Qt.UserRole + 6, change_kind or '')
+            table.setItem(row, 2, name_item)
             
             # Колонка 3: Размер в МБ
             size_display = report.get('SizeDisplay', '0 МБ')
             table.setItem(row, 3, QTableWidgetItem(size_display))
             
             # Колонка 4: Тип отчёта
-            report_type_display = report.get('ReportTypeDisplay', 'Unknown')
-            table.setItem(row, 4, QTableWidgetItem(report_type_display))
+            from src.utils.ru_labels import ru_type
+            report_type_display = ru_type(report.get('ReportTypeDisplay', 'Unknown'))
+            type_item = QTableWidgetItem(report_type_display)
+            type_item.setToolTip(str(report.get('ReportTypeDisplay', '')))
+            table.setItem(row, 4, type_item)
             
             # Колонка 5: Источники данных (полный текст + tooltip)
             sources_brief = report.get('DataSourcesBrief', 'Нет источников')
@@ -142,7 +164,8 @@ class PBIRSTablesMixin:
             from src.utils.refresh_info import (
                 build_status_tooltip, extract_pbirs_refresh_info,
             )
-            status_item = QTableWidgetItem(last_status)
+            from src.utils.ru_labels import ru_status
+            status_item = QTableWidgetItem(ru_status(last_status))
             _err, _dur = extract_pbirs_refresh_info(report)
             status_item.setToolTip(build_status_tooltip(last_status, _err, _dur))
             table.setItem(row, 6, status_item)
@@ -269,6 +292,8 @@ class PBIRSTablesMixin:
         table.setRowCount(0)
         
         if not sources_data:
+            if hasattr(self, 'pbirs_sources_stack'):
+                self.pbirs_sources_stack.setCurrentIndex(0)
             return
         
         # Фильтрация данных
@@ -307,6 +332,8 @@ class PBIRSTablesMixin:
         
         # Устанавливаем количество строк
         table.setRowCount(len(filtered_sources))
+        if hasattr(self, 'pbirs_sources_stack'):
+            self.pbirs_sources_stack.setCurrentIndex(1 if filtered_sources else 0)
         
         for row, source_item in enumerate(filtered_sources):
             # Колонка 0: Папка
@@ -411,7 +438,8 @@ class PBIRSTablesMixin:
             table.setItem(row, 2, QTableWidgetItem(path))
             
             # Тип
-            report_type = report.get('ReportTypeDisplay', report.get('Type', ''))
+            from src.utils.ru_labels import ru_status, ru_type
+            report_type = ru_type(report.get('ReportTypeDisplay', report.get('Type', '')))
             table.setItem(row, 3, QTableWidgetItem(report_type))
             
             # Размер (МБ)
@@ -427,7 +455,7 @@ class PBIRSTablesMixin:
             from src.utils.refresh_info import (
                 build_status_tooltip, extract_pbirs_refresh_info,
             )
-            _status_item = QTableWidgetItem(last_status)
+            _status_item = QTableWidgetItem(ru_status(last_status))
             _err, _dur = extract_pbirs_refresh_info(report)
             _status_item.setToolTip(build_status_tooltip(last_status, _err, _dur))
             table.setItem(row, 6, _status_item)
@@ -549,4 +577,4 @@ class PBIRSTablesMixin:
         if label is None:
             return
         total_all = len(getattr(self, 'pbirs_reports', []) or [])
-        label.setText(f"Показано {shown} из {total_all}")
+        label.setText(f"Показано отчётов: {shown} из {total_all}")

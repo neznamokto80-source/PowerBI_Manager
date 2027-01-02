@@ -9,8 +9,12 @@
 
 import logging
 import time
+from datetime import datetime
 
 from PyQt5.QtCore import QObject, pyqtSignal
+
+from src.utils import database
+from src.utils.log_mask import mask_text
 from PyQt5.QtGui import QColor, QTextCursor
 
 from ..ui.themes import get_log_colors, DEFAULT_THEME_NAME
@@ -47,6 +51,28 @@ class QTextEditLogHandler(logging.Handler, QObject):
         self.log_signal.connect(self._append_log)
         # Атрибут, необходимый для корректного завершения logging.shutdown
         self.flushOnClose = False
+
+    def seed_history(self, rows):
+        """Загружает последние записи логов из базы в панель."""
+        for row in rows or []:
+            level = str(row.get('level', 'INFO')).upper()
+            if level in ('ERROR', 'CRITICAL'):
+                level_key = 'error'
+            elif level == 'WARNING':
+                level_key = 'warning'
+            else:
+                level_key = 'info'
+            message = mask_text(str(row.get('message', '')))
+            if level_key == 'info' and message.strip().startswith('✓'):
+                level_key = 'ok'
+            created = str(row.get('created_at', ''))
+            stamp = created[11:19] if len(created) >= 19 else created
+            icon = _ICONS.get(level_key, '•')
+            line = f"{stamp}  {icon} {message}"
+            self._history.append((line, level_key))
+        if len(self._history) > self._max_history:
+            self._history = self._history[-self._max_history:]
+        self._rerender()
 
     def set_text_edit(self, text_edit):
         """Установить QTextEdit для вывода логов."""
@@ -133,3 +159,17 @@ class QTextEditLogHandler(logging.Handler, QObject):
         for line, level_key in self._history:
             if self._passes_filter(level_key):
                 self._append_log(line, level_key)
+
+
+class SQLiteLogHandler(logging.Handler):
+    """Сохраняет записи логов в общую базу SQLite."""
+
+    def emit(self, record):
+        try:
+            message = mask_text(record.getMessage())
+            created = datetime.fromtimestamp(record.created).strftime(
+                '%Y-%m-%d %H:%M:%S'
+            )
+            database.add_log(record.levelname, record.name, message, created)
+        except Exception:  # noqa: BLE001
+            self.handleError(record)

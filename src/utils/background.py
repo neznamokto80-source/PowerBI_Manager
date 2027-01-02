@@ -69,7 +69,8 @@ class BackgroundWorker(QThread):
 
 
 def run_in_background(parent, fn, on_success=None, on_error=None,
-                      on_progress=None, cancellable=False, on_cancelled=None):
+                      on_progress=None, cancellable=False, on_cancelled=None,
+                      token=None):
     """Запускает fn в отдельном потоке.
 
     Без cancellable: fn().
@@ -80,7 +81,7 @@ def run_in_background(parent, fn, on_success=None, on_error=None,
     on_cancelled() вызываются в главном потоке.
     Поток удаляется после завершения. Ссылка хранится в parent._background_workers.
     """
-    worker = BackgroundWorker(fn, parent, pass_context=cancellable)
+    worker = BackgroundWorker(fn, parent, token=token, pass_context=cancellable)
     if on_success is not None:
         worker.succeeded.connect(on_success, Qt.QueuedConnection)
     if on_error is not None:

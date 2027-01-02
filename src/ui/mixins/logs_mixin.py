@@ -35,6 +35,11 @@ class LogsMixin:
         handler = QTextEditLogHandler(self.logs_text)
         handler.setLevel(logging.INFO)
         handler.set_theme(self.current_theme)
+        try:
+            from src.utils import database
+            handler.seed_history(database.recent_logs(500))
+        except Exception:  # noqa: BLE001
+            pass
         self.log_handler = handler
 
         root_logger = logging.getLogger()
@@ -76,21 +81,26 @@ class LogsMixin:
         self.show_toast("Логи скопированы", "success")
 
     def clear_logs(self):
-        """Очищает панель логов."""
+        """Очищает панель логов и записи логов в базе данных."""
         if hasattr(self, 'logs_text'):
             self.logs_text.clear()
         handler = getattr(self, 'log_handler', None)
         if handler is not None:
             handler.clear()
+        try:
+            from src.utils import database
+            database.clear_logs()
+        except Exception:  # noqa: BLE001
+            pass
         self.show_toast("Логи очищены", "info")
 
     def open_logs_folder(self):
-        """Открывает папку с файлами логов в проводнике."""
+        """Открывает папку с базой данных и журналами в проводнике."""
         from src.utils import app_paths
-        folder = os.path.join(app_paths.app_data_dir(), 'logs')
+        folder = app_paths.app_data_dir()
         os.makedirs(folder, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
-        self.show_toast("Открыта папка логов", "info")
+        self.show_toast("Открыта папка данных", "info")
 
     def export_diagnostics(self):
         """Сохраняет диагностический файл: версия, настройки без секретов, лог."""
@@ -107,9 +117,16 @@ class LogsMixin:
         if not path:
             return
         try:
+            settings_data = self.settings_manager.all()
+            include_logs = bool(settings_data.get('diagnostics_include_logs', True))
+            try:
+                max_lines = int(settings_data.get('diagnostics_log_lines', 200))
+            except (TypeError, ValueError):
+                max_lines = 200
             text = collect_diagnostics(
-                __version__, self.settings_manager.all(),
-                log_path=app_paths.log_file_path(),
+                __version__, settings_data,
+                max_log_lines=max(20, min(1000, max_lines)),
+                include_logs=include_logs,
             )
             with open(path, 'w', encoding='utf-8') as handle:
                 handle.write(text)

@@ -15,7 +15,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from src.utils import app_paths
+from src.utils import app_paths, database, storage
 from src.utils.xlsx_writer import write_xlsx
 
 logger = logging.getLogger(__name__)
@@ -54,13 +54,15 @@ class RefreshHistory:
     """Хранилище результатов обновлений в SQLite."""
 
     def __init__(self, db_path: Optional[str] = None):
-        self.db_path = db_path or app_paths.history_db_path()
-        if self.db_path != ':memory:':
-            directory = os.path.dirname(self.db_path)
-            if directory:
-                os.makedirs(directory, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path)
-        self._conn.execute(_SCHEMA)
+        if db_path == ':memory:':
+            self.db_path = ':memory:'
+            self._conn = sqlite3.connect(':memory:')
+            self._conn.execute(_SCHEMA)
+        else:
+            store = storage.get_history_store(path=db_path)
+            self.db_path = store.db_path()
+            self._conn = store.connect()
+            self._conn.execute(_SCHEMA)
         self._ensure_columns()
         self._conn.commit()
 

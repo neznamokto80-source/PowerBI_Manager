@@ -129,4 +129,4 @@ def format_datetime_for_display(dt: datetime) -> str:
     Returns:
         Строка в формате "дд.мм.гггг, HH:MM"
     """
-    return dt.strftime("%d.%m.%Y, %H:%M")
+    return dt.strftime("%d.%m.%Y %H:%M")

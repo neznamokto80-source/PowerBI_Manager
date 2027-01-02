@@ -33,9 +33,7 @@ class UpdateCheckMixin:
             return
         if not data.get('update_check_enabled', True):
             return
-        from src.utils.update_checker import should_check_for_update
-        if not should_check_for_update(data.get('last_update_check', '')):
-            return
+        # Проверяем GitHub-репозиторий при каждом запуске, если включено.
         self._run_update_check()
 
     def _save_last_update_check(self):

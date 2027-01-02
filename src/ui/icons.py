@@ -6,7 +6,7 @@
 """
 
 from PyQt5.QtCore import QByteArray, Qt, QSize
-from PyQt5.QtGui import QIcon, QPixmap, QPainter
+from PyQt5.QtGui import QColor, QIcon, QPixmap, QPainter
 from PyQt5.QtSvg import QSvgRenderer
 
 _SVG_PATHS = {
@@ -35,6 +35,8 @@ _SVG_PATHS = {
     'stop': '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     'trash': '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/>',
     'chevron_down': '<path d="M6 9l6 6 6-6"/>',
+    'eye': '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/>',
+    'eye_off': '<path d="M3 3l18 18"/><path d="M10.6 6.1A10.9 10.9 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.1 3.8"/><path d="M6.5 7.5A17.3 17.3 0 0 0 2 12s3.5 6 10 6a10 10 0 0 0 4.2-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
 }
 
 _cache = {}
@@ -53,8 +55,21 @@ def make_svg(name: str, color: str = '#8a8fa3', size: int = 24) -> bytes:
     return svg.encode('utf-8')
 
 
-def get_pixmap(name: str, color: str = '#8a8fa3', size: int = 16) -> QPixmap:
+def _default_icon_color() -> str:
+    """Цвет иконок по умолчанию — приглушённый текст текущей темы."""
+    try:
+        from src.ui.design import theme as design_theme, tokens
+        pal = tokens.palette(design_theme.theme_manager.theme_id)
+        return pal.text_muted
+    except Exception:
+        from src.ui.design import tokens
+        return tokens.palette(tokens.DEFAULT_THEME_ID).text_muted
+
+
+def get_pixmap(name: str, color: str = None, size: int = 16) -> QPixmap:
     """Возвращает QPixmap иконки (с кэшированием)."""
+    if color is None:
+        color = _default_icon_color()
     key = (name, color, size)
     pm = _cache.get(key)
     if pm is not None and not pm.isNull():
@@ -71,13 +86,44 @@ def get_pixmap(name: str, color: str = '#8a8fa3', size: int = 16) -> QPixmap:
     return pm
 
 
-def get_icon(name: str, color: str = '#8a8fa3', size: int = 16) -> QIcon:
+def get_icon(name: str, color: str = None, size: int = 16) -> QIcon:
     """Возвращает QIcon по имени иконки."""
+    if color is None:
+        color = _default_icon_color()
     icon = QIcon()
     pm = get_pixmap(name, color, size)
     if not pm.isNull():
         icon.addPixmap(pm)
         icon.addPixmap(get_pixmap(name, color, size * 2), QIcon.Normal, QIcon.On)
+    return icon
+
+
+def get_icon_with_dot(name: str, color: str = None, dot_color: str = None,
+                      size: int = 16) -> QIcon:
+    """Иконка с маленькой точкой в правом нижнем углу (состояние включено)."""
+    if color is None:
+        color = _default_icon_color()
+    if dot_color is None:
+        from src.ui.design import tokens
+        try:
+            from src.ui.design import theme as design_theme
+            pal = tokens.palette(design_theme.theme_manager.theme_id)
+        except Exception:
+            pal = tokens.palette(tokens.DEFAULT_THEME_ID)
+        dot_color = pal.success
+    base = get_pixmap(name, color, size)
+    if base.isNull():
+        return QIcon()
+    pm = QPixmap(base)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(dot_color))
+    d = max(4, size // 3)
+    painter.drawEllipse(pm.width() - d, pm.height() - d, d, d)
+    painter.end()
+    icon = QIcon(pm)
+    icon.addPixmap(pm, QIcon.Normal, QIcon.On)
     return icon
 
 

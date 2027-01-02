@@ -27,9 +27,7 @@ class UIComponents:
         self.panels = UIPanels(main_window)
         self.toolbars = UIToolbars(main_window)
     
-    def create_toolbar(self):
-        """Создает панель инструментов."""
-        return self.toolbars.create_toolbar()
+
     
     def create_button_panel(self):
         """Создает панель с отдельными кнопками."""

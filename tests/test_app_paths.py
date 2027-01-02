@@ -1,11 +1,11 @@
-"""Тесты папки данных: по умолчанию, своя папка, перенос файлов."""
+"""Тесты папки данных: по умолчанию, своя папка, перенос базы SQLite."""
 
 import json
 import os
 import tempfile
 import unittest
 
-from src.utils import app_paths
+from src.utils import app_paths, database
 
 
 class DataDirTest(unittest.TestCase):
@@ -27,39 +27,63 @@ class DataDirTest(unittest.TestCase):
         expected = os.path.join(self.appdata, 'PowerBIManager')
         self.assertEqual(app_paths.app_data_dir(), expected)
         self.assertEqual(app_paths.get_data_dir_setting(), '')
+        self.assertEqual(app_paths.database_path(),
+                         os.path.join(expected, 'powerbimanager.db'))
 
     def test_custom_dir_and_reset(self):
         custom = os.path.join(self.tmp.name, 'Мои данные')
         app_paths.set_data_dir(custom)
         self.assertEqual(app_paths.app_data_dir(), custom)
+        self.assertEqual(app_paths.get_data_dir_setting(), os.path.abspath(custom))
         self.assertTrue(app_paths.log_file_path().startswith(custom))
+        # Указатель хранится в базе SQLite, а не в location.json.
         location = os.path.join(self.appdata, 'PowerBIManager', 'location.json')
-        with open(location, 'r', encoding='utf-8') as f:
-            self.assertEqual(json.load(f)['data_dir'], os.path.abspath(custom))
+        self.assertFalse(os.path.isfile(location))
 
         app_paths.set_data_dir(app_paths.default_data_dir())
-        self.assertEqual(app_paths.app_data_dir(), os.path.join(self.appdata, 'PowerBIManager'))
-        self.assertFalse(os.path.isfile(location))
+        self.assertEqual(app_paths.app_data_dir(),
+                         os.path.join(self.appdata, 'PowerBIManager'))
+        self.assertEqual(app_paths.get_data_dir_setting(), '')
+
+    def test_legacy_location_json_migrates_to_db(self):
+        default_dir = os.path.join(self.appdata, 'PowerBIManager')
+        os.makedirs(default_dir, exist_ok=True)
+        custom = os.path.join(self.tmp.name, 'Старая папка')
+        with open(os.path.join(default_dir, 'location.json'), 'w',
+                  encoding='utf-8') as handle:
+            json.dump({'data_dir': os.path.abspath(custom)}, handle)
+        self.assertEqual(app_paths.app_data_dir(), os.path.abspath(custom))
+        self.assertFalse(
+            os.path.isfile(os.path.join(default_dir, 'location.json'))
+        )
+        self.assertEqual(app_paths.get_data_dir_setting(), os.path.abspath(custom))
+        app_paths.set_data_dir('')
 
     def test_migrate_data(self):
         old_dir = os.path.join(self.tmp.name, 'old')
         new_dir = os.path.join(self.tmp.name, 'new')
         os.makedirs(os.path.join(old_dir, 'logs'))
-        with open(os.path.join(old_dir, 'settings.json'), 'w', encoding='utf-8') as f:
-            f.write('{"theme": "test"}')
-        with open(os.path.join(old_dir, 'logs', 'powerbi_monitor.log'), 'w', encoding='utf-8') as f:
-            f.write('log line')
+        with open(os.path.join(old_dir, 'settings.json'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write('{"theme": "test"}')
+        with open(os.path.join(old_dir, 'logs', 'powerbi_monitor.log'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write('log line')
 
         app_paths.migrate_data(old_dir, new_dir)
-        self.assertTrue(os.path.isfile(os.path.join(new_dir, 'settings.json')))
-        self.assertTrue(os.path.isfile(os.path.join(new_dir, 'logs', 'powerbi_monitor.log')))
+        new_db = os.path.join(new_dir, 'powerbimanager.db')
+        self.assertTrue(os.path.isfile(new_db))
+        self.assertEqual(database.load_settings_data(path=new_db),
+                         {'theme': 'test'})
+        logs = database.recent_logs(path=new_db)
+        self.assertTrue(any('log line' in row['message'] for row in logs))
+        self.assertFalse(os.path.isfile(os.path.join(old_dir, 'settings.json')))
 
-        # Существующие файлы в новой папке не перезаписываются.
-        with open(os.path.join(new_dir, 'settings.json'), 'w', encoding='utf-8') as f:
-            f.write('{"theme": "new"}')
+        # Существующая база в новой папке не перезаписывается.
+        database.save_settings_data({'theme': 'new'}, path=new_db)
         app_paths.migrate_data(old_dir, new_dir)
-        with open(os.path.join(new_dir, 'settings.json'), 'r', encoding='utf-8') as f:
-            self.assertEqual(f.read(), '{"theme": "new"}')
+        self.assertEqual(database.load_settings_data(path=new_db),
+                         {'theme': 'new'})
 
 
 if __name__ == '__main__':
